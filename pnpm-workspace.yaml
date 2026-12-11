@@ -1,0 +1,8 @@
+packages:
+  - "frontend"
+  - "worker"
+  - "backend"
+  - "packages/*"
+allowBuilds:
+  esbuild: true
+  msgpackr-extract: false
