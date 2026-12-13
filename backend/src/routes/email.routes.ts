@@ -4,6 +4,8 @@ import {
   googleAuthorizeHandler,
   googleCallbackHandler,
   googleDisconnectHandler,
+  inboundEmailHandler,
+
   saveSmtpSettingsHandler,
   sendTestEmailHandler,
   testEmailProviderHandler,
@@ -22,6 +24,10 @@ export function createEmailRouter({ jwtSecret }: EmailRouterOptions): Router {
   // token. The signed, short-lived state proves the tenant and stops CSRF.
   router.get("/google/callback", googleCallbackHandler);
 
+  // Public inbound webhook: a shared secret proves the provider. It has no
+  // tenant identity of its own; the recipient mailbox resolves the tenant.
+  router.post("/inbound", inboundEmailHandler);
+
   // Everything else requires a verified access token.
   router.use(authenticate(jwtSecret));
 
@@ -36,4 +42,3 @@ export function createEmailRouter({ jwtSecret }: EmailRouterOptions): Router {
 
   return router;
 }
-

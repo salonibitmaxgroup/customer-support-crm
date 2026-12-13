@@ -1,21 +1,21 @@
 {
-  "name": "customer-support-crm",
-  "version": "1.0.0",
-  "private": true,
-  "packageManager": "pnpm@12.10.1",
-  "scripts": {
-    "dev": "concurrently --kill-others-on-fail --names backend,frontend --prefix-colors blue,green \"pnpm dev:backend\" \"pnpm dev:frontend\"",
-    "dev:frontend": "pnpm --filter @crm/web dev",
-    "dev:backend": "pnpm --filter @crm/api dev",
-    "dev:worker": "pnpm --filter @crm/worker dev",
-    "build": "turbo run build",
-    "lint": "turbo run lint",
-    "typecheck": "turbo run typecheck",
-    "test": "pnpm --filter @crm/api test"
-  },
-  "devDependencies": {
-    "concurrently": "^9.2.1",
-    "tsx": "^4.23.15",
-    "turbo": "^2.11.14"
-  }
+    "name":  "customer-support-crm",
+    "version":  "1.0.0",
+    "private":  true,
+    "packageManager":  "pnpm@12.10.1",
+    "scripts":  {
+                    "dev":  "concurrently --kill-others-on-fail --names backend,frontend --prefix-colors blue,green \"pnpm dev:backend\" \"pnpm dev:frontend\"",
+                    "dev:frontend":  "pnpm --filter @crm/web dev",
+                    "dev:backend":  "pnpm --filter @crm/api dev",
+                    "dev:worker":  "pnpm --filter @crm/worker dev",
+                    "build":  "turbo run build",
+                    "lint":  "turbo run lint",
+                    "typecheck":  "turbo run typecheck",
+                    "test":  "pnpm --filter @crm/api test"
+                },
+    "devDependencies":  {
+                            "concurrently":  "^9.2.1",
+                            "tsx":  "^4.23.15",
+                            "turbo":  "^2.11.14"
+                        }
 }

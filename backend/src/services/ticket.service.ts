@@ -429,7 +429,7 @@ export async function updateTicket(
       status: input.status,
       actorId: actor.userId,
     });
-    notifyTicketStatusChanged(updated);
+    notifyTicketStatusChanged(updated, ticket.status);
   }
   if (input.priority !== undefined && input.priority !== ticket.priority) {
     publishTicketEvent(updated, "ticket:priority_changed", {
@@ -437,7 +437,7 @@ export async function updateTicket(
       priority: input.priority,
       actorId: actor.userId,
     });
-    notifyTicketPriorityChanged(updated);
+    notifyTicketPriorityChanged(updated, ticket.priority);
   }
   if (detailChanges.length > 0) {
     publishTicketEvent(updated, "ticket:updated", {

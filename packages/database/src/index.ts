@@ -1,4 +1,4 @@
-﻿import mongoose from "mongoose";
+import mongoose from "mongoose";
 
 /**
  * Shared MongoDB connection module for server-side CRM services.
@@ -188,4 +188,14 @@ export {
 /** Cast a validated 24-hex id for aggregation pipelines, which skip casting. */
 export const toObjectId = (value: string): mongoose.Types.ObjectId =>
   new mongoose.Types.ObjectId(value);
+
+
+export {
+  INBOUND_EMAIL_STATUS,
+  InboundEmailModel,
+  inboundEmailSchema,
+  type InboundEmail,
+  type InboundEmailDocument,
+  type InboundEmailStatus,
+} from "./models/inbound-email.model.js";
 

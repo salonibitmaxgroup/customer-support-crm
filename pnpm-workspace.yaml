@@ -6,3 +6,5 @@ packages:
 allowBuilds:
   esbuild: true
   msgpackr-extract: false
+overrides:
+  ws: ">=8.23.0"

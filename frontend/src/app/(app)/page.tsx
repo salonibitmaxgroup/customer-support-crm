@@ -8,8 +8,9 @@ import { PriorityBadge, StatusBadge } from "@/components/badges";
 import { PriorityBars, StatusDonut, type ChartDatum } from "@/components/dashboard-charts";
 import { DashboardHero } from "@/components/dashboard-hero";
 import { EmptyState } from "@/components/empty-state";
+import { ServiceUnavailable } from "@/components/service-unavailable";
 import { TenantRequired } from "@/components/tenant-required";
-import { requireUser } from "@/lib/auth";
+import { isApiUnavailable, requireUser } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { TICKET_PRIORITY_OPTIONS, TICKET_STATUS_OPTIONS } from "@/lib/ticket-options";
 import { listTickets } from "@/lib/tickets";
@@ -34,16 +35,25 @@ export default async function DashboardPage() {
     redirect("/admin");
   }
 
-  const [total, recent, statusResults, priorityResults] = await Promise.all([
-    listTickets({ limit: 1 }),
-    listTickets({ limit: 5 }),
-    Promise.all(
-      TICKET_STATUS_OPTIONS.map((option) => listTickets({ limit: 1, status: option.value })),
-    ),
-    Promise.all(
-      TICKET_PRIORITY_OPTIONS.map((option) => listTickets({ limit: 1, priority: option.value })),
-    ),
-  ]);
+  let dashboardData;
+  try {
+    dashboardData = await Promise.all([
+      listTickets({ limit: 1 }),
+      listTickets({ limit: 5 }),
+      Promise.all(
+        TICKET_STATUS_OPTIONS.map((option) => listTickets({ limit: 1, status: option.value })),
+      ),
+      Promise.all(
+        TICKET_PRIORITY_OPTIONS.map((option) => listTickets({ limit: 1, priority: option.value })),
+      ),
+    ]);
+  } catch (error) {
+    // Keep the page usable during a temporary outage instead of failing with
+    // an unexpected 500. Real application errors still propagate.
+    if (isApiUnavailable(error)) return <ServiceUnavailable />;
+    throw error;
+  }
+  const [total, recent, statusResults, priorityResults] = dashboardData;
 
   const statusCounts = new Map<TicketStatus, number>(
     TICKET_STATUS_OPTIONS.map(
@@ -206,8 +216,3 @@ export default async function DashboardPage() {
     </div>
   );
 }
-
-
-
-
-

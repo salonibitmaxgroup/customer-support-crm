@@ -5,10 +5,11 @@ import { encryptSecret, decryptSecret } from "../src/lib/encryption.js";
 import { createOAuthState, verifyOAuthState } from "../src/lib/oauth-state.js";
 import { SmtpEmailProvider } from "../src/email/smtp-provider.js";
 import { GoogleGmailProvider } from "../src/email/google-provider.js";
-import { renderTicketCreatedEmail } from "../src/email/templates.js";
-import { setEmailDeliveryHandler, type EmailDeliveryJob } from "../src/email/delivery.service.js";
+import { renderPublicReplyEmail, renderTestEmail, renderTicketCreatedEmail, renderTicketStatusChangedEmail } from "../src/email/templates.js";
+import { EmailServiceUnavailableError, setEmailDeliveryHandler, type EmailDeliveryJob } from "../src/email/delivery.service.js";
 import { createEmailProvider } from "../src/email/provider-factory.js";
-import { emailJobId } from "../src/email/email-queue.js";
+import { withTicketMarker } from "../src/email/notification.service.js";
+import { createEmailDeliveryHandler, emailJobId, resolveDirectDeliveryMode } from "../src/email/email-queue.js";
 import { testEmailSchema } from "../src/lib/email-validation.js";
 import { loadEnv } from "@crm/config";
 import {
@@ -421,6 +422,68 @@ test("a status change emails the customer, an unchanged status sends nothing", a
   assert.equal(jobs.length, 1);
 });
 
+const setSmtpEnvironment = (
+  t: { after: (fn: () => void) => void },
+  values: { host?: string; user?: string; password?: string; from?: string },
+): void => {
+  const keys = ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_EMAIL"] as const;
+  const next = [values.host, values.user, values.password, values.from];
+  const saved = keys.map((key) => process.env[key]);
+  keys.forEach((key, index) => {
+    const value = next[index];
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  });
+  t.after(() => {
+    keys.forEach((key, index) => {
+      const value = saved[index];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    });
+  });
+};
+
+test("server SMTP without a tenant mailbox still emails the customer", async (t) => {
+  const jobs = captureJobs(t);
+  setSmtpEnvironment(t, {
+    host: "smtp.example.com",
+    user: "support@example.com",
+    password: "app-password",
+    from: "support@example.com",
+  });
+  t.mock.method(TicketModel, "create", async (data: Record<string, unknown>) => ticketDoc(data));
+  t.mock.method(ActivityModel, "create", async (data: Record<string, unknown>) => data);
+  t.mock.method(UserModel, "find", () => ({ select: async () => [] }));
+  t.mock.method(EmailConfigurationModel, "findOne", async () => null);
+  t.mock.method(UserModel, "findOne", () => selectable(userDoc(customerId, "CUSTOMER")));
+
+  await createTicket(customerActor, {
+    subject: "Server mailbox only",
+    description: "No tenant mailbox row exists.",
+  });
+  await wait(50);
+
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].template, "ticket-created");
+});
+
+test("no tenant mailbox and incomplete server SMTP sends nothing", async (t) => {
+  const jobs = captureJobs(t);
+  setSmtpEnvironment(t, {});
+  t.mock.method(TicketModel, "create", async (data: Record<string, unknown>) => ticketDoc(data));
+  t.mock.method(ActivityModel, "create", async (data: Record<string, unknown>) => data);
+  t.mock.method(UserModel, "find", () => ({ select: async () => [] }));
+  t.mock.method(EmailConfigurationModel, "findOne", async () => null);
+  t.mock.method(UserModel, "findOne", () => selectable(userDoc(customerId, "CUSTOMER")));
+
+  await createTicket(customerActor, {
+    subject: "Nothing configured",
+    description: "Neither a mailbox nor server SMTP exists.",
+  });
+  await wait(50);
+
+  assert.equal(jobs.length, 0);
+});
 test("a disabled notification preference suppresses the email", async (t) => {
   const jobs = captureJobs(t);
   t.mock.method(TicketModel, "create", async (data: Record<string, unknown>) => ticketDoc(data));
@@ -1017,4 +1080,224 @@ test("email job ids are stable, distinct and BullMQ-safe", () => {
   assert.notEqual(first, emailJobId("comment:1:user:3"));
   assert.equal(first?.includes(":"), false);
   assert.equal(emailJobId(undefined), undefined);
+});
+
+test("the delivery handler never falls back to direct SMTP when the queue is unavailable", async () => {
+  const handler = createEmailDeliveryHandler(null);
+  await assert.rejects(
+    () =>
+      handler({
+        tenantId,
+        template: "ticket-created",
+        message: { to: "customer@example.com", subject: "s", html: "<p>x</p>", text: "x" },
+        requestedAt: new Date().toISOString(),
+      }),
+    (error: unknown) =>
+      error instanceof EmailServiceUnavailableError &&
+      error.code === "EMAIL_SERVICE_UNAVAILABLE",
+  );
+});
+
+test("the delivery handler enqueues into the BullMQ queue when it is available", async () => {
+  const jobs: EmailDeliveryJob[] = [];
+  const handler = createEmailDeliveryHandler({
+    enqueue: async (job) => {
+      jobs.push(job);
+    },
+    close: async () => undefined,
+  });
+  const job: EmailDeliveryJob = {
+    tenantId,
+    template: "ticket-created",
+    message: { to: "customer@example.com", subject: "s", html: "<p>x</p>", text: "x" },
+    requestedAt: new Date().toISOString(),
+    dedupeKey: "ticket-created:1:customer",
+  };
+
+  await handler(job);
+
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0], job);
+});
+
+test("ticket subjects carry a stable threading marker exactly once", () => {
+  const marker = "[#" + ticketId + "]";
+  assert.equal(withTicketMarker("Ticket created: Printer", ticketId), "Ticket created: Printer " + marker);
+  assert.equal(withTicketMarker("Re: " + marker, ticketId), "Re: " + marker);
+});
+
+test("the test email uses the configured web URL and does not claim delivery", () => {
+  const email = renderTestEmail("there", "SMTP", "https://crm.example.com/settings/email");
+  assert.equal(email.html.includes("https://crm.example.com/settings/email"), true);
+  assert.equal(email.text.includes("https://crm.example.com/settings/email"), true);
+  assert.equal(/delivered|delivery works/i.test(email.html), false);
+});
+
+const deliveryJob = (dedupeKey?: string): EmailDeliveryJob => ({
+  tenantId: "64b7f0c2a1b3c4d5e6f78901",
+  template: "ticket-created",
+  message: {
+    to: "customer@example.com",
+    subject: "Ticket created",
+    text: "text",
+    html: "<p>text</p>",
+  },
+  requestedAt: new Date().toISOString(),
+  ...(dedupeKey === undefined ? {} : { dedupeKey }),
+});
+
+test("development direct delivery is explicit and sends once per dedupe key", async () => {
+  const sent: string[] = [];
+  const handler = createEmailDeliveryHandler(null, {
+    deliver: async (job) => {
+      sent.push(job.dedupeKey ?? "no-key");
+    },
+  });
+
+  await handler(deliveryJob("ticket-created:1:2"));
+  await handler(deliveryJob("ticket-created:1:2"));
+
+  assert.deepEqual(sent, ["ticket-created:1:2"]);
+});
+
+test("direct delivery errors are not swallowed", async () => {
+  const handler = createEmailDeliveryHandler(null, {
+    deliver: async () => {
+      throw new Error("SMTP connection failed");
+    },
+  });
+
+  await assert.rejects(handler(deliveryJob("retry-me")), /SMTP connection failed/);
+});
+
+test("direct delivery mode is refused in production", () => {
+  assert.equal(resolveDirectDeliveryMode({ nodeEnv: "production", directDelivery: true }), false);
+  assert.equal(resolveDirectDeliveryMode({ nodeEnv: "development", directDelivery: true }), true);
+  assert.equal(resolveDirectDeliveryMode({ nodeEnv: "development", directDelivery: false }), false);
+  assert.equal(resolveDirectDeliveryMode({ nodeEnv: undefined, directDelivery: true }), true);
+});
+
+test("ticket emails include the id, description, transition and actual reply text", () => {
+  const base = {
+    ticketId,
+    subject: "Printer is broken",
+    status: "OPEN",
+    priority: "NORMAL",
+    recipientName: "Test CUSTOMER",
+    actionUrl: "http://localhost:3000/tickets/" + ticketId,
+  };
+
+  const created = renderTicketCreatedEmail({ ...base, description: "It does not turn on." });
+  assert.match(created.html, /It does not turn on\./);
+  assert.match(created.html, new RegExp(ticketId));
+
+  const status = renderTicketStatusChangedEmail({
+    ...base,
+    status: "IN_PROGRESS",
+    previousStatus: "OPEN",
+  });
+  assert.match(status.html, /from OPEN to IN_PROGRESS/);
+
+  const reply = renderPublicReplyEmail({
+    ...base,
+    replyPreview: "Here is the fix",
+    messageTimestamp: "2026-12-13T10:00:00.000Z",
+  });
+  assert.match(reply.html, /Here is the fix/);
+  assert.match(reply.subject, /\[Ticket #/);
+  assert.match(reply.html, /2026-12-13T10:00:00\.000Z/);
+});
+test("the SMTP sender address is never used as a notification recipient", async (t) => {
+  const sender = "smtp-sender@example.com";
+  const previousFrom = process.env.SMTP_FROM_EMAIL;
+  const previousUser = process.env.SMTP_USER;
+  process.env.SMTP_FROM_EMAIL = sender;
+  process.env.SMTP_USER = sender;
+  t.after(() => {
+    if (previousFrom === undefined) delete process.env.SMTP_FROM_EMAIL;
+    else process.env.SMTP_FROM_EMAIL = previousFrom;
+    if (previousUser === undefined) delete process.env.SMTP_USER;
+    else process.env.SMTP_USER = previousUser;
+  });
+
+  const jobs = captureJobs(t);
+  t.mock.method(TicketModel, "create", async (data: Record<string, unknown>) => ticketDoc(data));
+  t.mock.method(ActivityModel, "create", async (data: unknown) => data);
+  t.mock.method(UserModel, "find", () => ({ select: () => [] }));
+  t.mock.method(EmailConfigurationModel, "findOne", async () => configDoc());
+  t.mock.method(UserModel, "findOne", () => selectable(userDoc(customerId, "CUSTOMER")));
+
+  await createTicket(customerActor, { subject: "Printer is broken", description: "It does not turn on." });
+  await wait(50);
+
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0]?.message.to, "customer@example.com");
+  assert.notEqual(jobs[0]?.message.to, sender);
+});
+
+test("an invalid recipient email is skipped", async (t) => {
+  const jobs = captureJobs(t);
+  t.mock.method(TicketModel, "create", async (data: Record<string, unknown>) => ticketDoc(data));
+  t.mock.method(ActivityModel, "create", async (data: unknown) => data);
+  t.mock.method(UserModel, "find", () => ({ select: () => [] }));
+  t.mock.method(EmailConfigurationModel, "findOne", async () => configDoc());
+  t.mock.method(UserModel, "findOne", () =>
+    selectable({ ...userDoc(customerId, "CUSTOMER"), email: "not-an-email" }),
+  );
+
+  await createTicket(customerActor, { subject: "Printer is broken", description: "It does not turn on." });
+  await wait(50);
+
+  assert.equal(jobs.length, 0);
+});
+
+test("a reassigned ticket notifies only the newly assigned agent", async (t) => {
+  const previousAgentEmail = "previous-agent@example.com";
+  const jobs = captureJobs(t);
+  t.mock.method(TicketModel, "findOneAndUpdate", async () =>
+    ticketDoc({ assignedAgentId: objectId(agentId) }),
+  );
+  t.mock.method(ActivityModel, "create", async (data: unknown) => data);
+  t.mock.method(UserModel, "find", () => ({ select: () => [] }));
+  t.mock.method(EmailConfigurationModel, "findOne", async () => configDoc());
+  t.mock.method(UserModel, "findOne", (filter: Record<string, any>) => filter.role === "AGENT" ? userDoc(agentId, "AGENT") : selectable(userDoc(agentId, "AGENT")));
+
+  await assignTicket(adminActor, ticketId, { assignedAgentId: agentId });
+  await wait(50);
+
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0]?.template, "ticket-assigned");
+  assert.equal(jobs[0]?.message.to, "agent@example.com");
+  assert.equal(jobs.some((job) => job.message.to === previousAgentEmail), false);
+});
+
+test("tenant staff notifications never include Super Admin", async (t) => {
+  const jobs = captureJobs(t);
+  const staffFilter: Record<string, any>[] = [];
+  t.mock.method(TicketModel, "findOne", async () => ticketDoc());
+  t.mock.method(CommentModel, "create", async (data: Record<string, unknown>) => ({
+    ...data,
+    _id: objectId("64b7f0c2a1b3c4d5e6f78908"),
+    authorId: objectId(customerId),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }));
+  t.mock.method(EmailConfigurationModel, "findOne", async () => configDoc());
+  t.mock.method(UserModel, "findOne", (filter: Record<string, any>) =>
+    filter.status === "ACTIVE"
+      ? selectable(userDoc(customerId, "CUSTOMER"))
+      : selectable(userDoc(adminId, "ADMIN")),
+  );
+  t.mock.method(UserModel, "find", (filter: Record<string, any>) => {
+    staffFilter.push(filter);
+    return { select: async () => [userDoc(adminId, "ADMIN"), userDoc(agentId, "AGENT")] };
+  });
+
+  await createComment(customerActor, ticketId, { body: "Any update?" });
+  await wait(50);
+
+  assert.equal(staffFilter.length, 1);
+  assert.deepEqual(staffFilter[0]?.role, { $in: ["ADMIN", "AGENT"] });
+  assert.equal(JSON.stringify(staffFilter[0]).includes("SUPER_ADMIN"), false);
+  assert.equal(jobs.length, 2);
 });

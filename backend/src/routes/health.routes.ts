@@ -1,9 +1,11 @@
-﻿import { Router } from "express";
+import { Router } from "express";
 import { pingDatabase } from "@crm/database";
 
 export interface HealthRouterOptions {
   /** Injected for tests; production uses the real MongoDB ping. */
   checkDatabase?: () => Promise<boolean>;
+  /** Optional queue probe. Only checked when the deployment runs BullMQ. */
+  checkEmailQueue?: () => Promise<boolean>;
 }
 
 /**
@@ -13,7 +15,10 @@ export interface HealthRouterOptions {
  *
  * Neither response includes connection strings, credentials or stack traces.
  */
-export function createHealthRouter({ checkDatabase = pingDatabase }: HealthRouterOptions = {}): Router {
+export function createHealthRouter({
+  checkDatabase = pingDatabase,
+  checkEmailQueue,
+}: HealthRouterOptions = {}): Router {
   const router = Router();
 
   router.get("/health", (_req, res) => {
@@ -24,19 +29,22 @@ export function createHealthRouter({ checkDatabase = pingDatabase }: HealthRoute
   });
 
   router.get("/ready", async (_req, res) => {
-    const databaseReady = await checkDatabase().catch(() => false);
-    if (!databaseReady) {
-      res.status(503).json({
-        status: "not_ready",
-        checks: { database: "down" },
-      });
+    const [databaseReady, emailQueueReady] = await Promise.all([
+      checkDatabase().catch(() => false),
+      checkEmailQueue === undefined ? Promise.resolve(true) : checkEmailQueue().catch(() => false),
+    ]);
+
+    const checks = {
+      database: databaseReady ? "up" : "down",
+      ...(checkEmailQueue === undefined ? {} : { emailQueue: emailQueueReady ? "up" : "down" }),
+    };
+
+    if (!databaseReady || !emailQueueReady) {
+      res.status(503).json({ status: "not_ready", checks });
       return;
     }
 
-    res.status(200).json({
-      status: "ready",
-      checks: { database: "up" },
-    });
+    res.status(200).json({ status: "ready", checks });
   });
 
   return router;

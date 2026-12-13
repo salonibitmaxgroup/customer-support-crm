@@ -393,7 +393,7 @@ export async function sendTestEmail(
   const bundle = await createEmailProvider(env, actor.tenantId, factories);
   if (!bundle) throw notConfigured();
 
-  const email = renderTestEmail("there", bundle.provider.name);
+  const email = renderTestEmail("there", bundle.provider.name, env.webUrl + "/settings/email");
   const result = await bundle.provider.send({
     to: recipientEmail,
     subject: email.subject,

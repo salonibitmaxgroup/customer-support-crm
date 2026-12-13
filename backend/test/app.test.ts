@@ -158,3 +158,85 @@ test("access middleware rejects a tampered access token", async () => {
   });
 });
 
+
+test("API responses set conservative security headers", async () => {
+  await withServer(app, async (baseUrl) => {
+    const response = await fetch(baseUrl + "/api/health");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("x-frame-options"), "DENY");
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    assert.match(response.headers.get("content-security-policy") ?? "", /default-src 'none'/);
+    assert.equal(response.headers.get("strict-transport-security"), null);
+  });
+});
+
+test("HSTS is sent only in production", async () => {
+  const productionApp = createApp({
+    jwtSecret: TEST_JWT_SECRET,
+    logger: silentLogger,
+    isProduction: true,
+  });
+  await withServer(productionApp, async (baseUrl) => {
+    const response = await fetch(baseUrl + "/api/health");
+    assert.match(response.headers.get("strict-transport-security") ?? "", /max-age=31536000/);
+  });
+});
+
+test("CORS allows only configured origins and never credentials", async () => {
+  const corsApp = createApp({
+    jwtSecret: TEST_JWT_SECRET,
+    logger: silentLogger,
+    corsOrigins: ["https://app.example.com"],
+  });
+  await withServer(corsApp, async (baseUrl) => {
+    const allowed = await fetch(baseUrl + "/api/health", {
+      headers: { origin: "https://app.example.com" },
+    });
+    assert.equal(allowed.headers.get("access-control-allow-origin"), "https://app.example.com");
+    assert.equal(allowed.headers.get("access-control-allow-credentials"), null);
+    assert.equal(allowed.headers.get("vary"), "Origin");
+
+    const denied = await fetch(baseUrl + "/api/health", {
+      headers: { origin: "https://evil.example.com" },
+    });
+    assert.equal(denied.headers.get("access-control-allow-origin"), null);
+
+    const preflight = await fetch(baseUrl + "/api/health", {
+      method: "OPTIONS",
+      headers: {
+        origin: "https://evil.example.com",
+        "access-control-request-method": "GET",
+      },
+    });
+    assert.equal(preflight.status, 403);
+    const body = (await preflight.json()) as { error: { code: string } };
+    assert.equal(body.error.code, "CORS_FORBIDDEN");
+
+    const serverToServer = await fetch(baseUrl + "/api/health");
+    assert.equal(serverToServer.status, 200);
+  });
+});
+
+test("readiness reports the email queue when the probe is supplied", async () => {
+  const queueDown = express();
+  queueDown.use(
+    createHealthRouter({ checkDatabase: async () => true, checkEmailQueue: async () => false }),
+  );
+  await withServer(queueDown, async (baseUrl) => {
+    const response = await fetch(baseUrl + "/ready");
+    assert.equal(response.status, 503);
+    const body = (await response.json()) as { checks: Record<string, string> };
+    assert.deepEqual(body.checks, { database: "up", emailQueue: "down" });
+  });
+
+  const queueUp = express();
+  queueUp.use(
+    createHealthRouter({ checkDatabase: async () => true, checkEmailQueue: async () => true }),
+  );
+  await withServer(queueUp, async (baseUrl) => {
+    const response = await fetch(baseUrl + "/ready");
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { checks: Record<string, string> };
+    assert.deepEqual(body.checks, { database: "up", emailQueue: "up" });
+  });
+});

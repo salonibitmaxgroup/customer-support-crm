@@ -1,4 +1,4 @@
-﻿import { z } from "zod";
+import { z } from "zod";
 
 /**
  * Shared environment configuration for the CRM platform.
@@ -38,6 +38,8 @@ const isUrl = (value: string): boolean => {
 export const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   API_PORT: z.number().int().positive().default(4000),
+  // Optional bind address. Unset means every interface (Render-compatible).
+  API_HOST: z.string().min(1).optional(),
   API_URL: z
     .string()
     .refine(isUrl, "API_URL must be a valid URL")
@@ -102,6 +104,7 @@ export const envSchema = z.object({
   // Email delivery. SMTP values are optional, but a partial configuration is
   // rejected: once any SMTP value is set, the required ones must be present.
   EMAIL_PROVIDER: z.enum(["smtp", "google"]).default("smtp"),
+  EMAIL_DIRECT_DELIVERY: z.boolean().default(false),
   SMTP_HOST: z.string().min(1, "SMTP_HOST must not be empty").optional(),
   SMTP_PORT: z.number().int().min(1).max(65535).default(587),
   SMTP_SECURE: z.boolean().default(false),
@@ -123,7 +126,7 @@ export const envSchema = z.object({
     value.SMTP_PASSWORD,
     value.SMTP_FROM_EMAIL,
   ].some((entry) => entry !== undefined);
-  if (!smtpConfigured) return;
+  if (smtpConfigured) {
 
   const required: Array<[keyof typeof value, string]> = [
     ["SMTP_HOST", "SMTP_HOST is required when SMTP is configured"],
@@ -136,6 +139,56 @@ export const envSchema = z.object({
       ctx.addIssue({ code: "custom", path: [field], message });
     }
   }
+  }
+
+  if (value.NODE_ENV === "production") {
+    const isLocalUrl = (url: string): boolean => {
+      try {
+        const host = new URL(url).hostname.toLowerCase();
+        return host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".localhost");
+      } catch {
+        return false;
+      }
+    };
+    const isLocalHostName = (host: string): boolean => {
+      const normalized = host.trim().toLowerCase();
+      return normalized === "localhost" || normalized === "127.0.0.1" || normalized === "::1";
+    };
+    const requirePublicUrl = (field: "API_URL" | "WEB_URL" | "CORS_ORIGIN", url: string | undefined): void => {
+      if (url === undefined) {
+        ctx.addIssue({ code: "custom", path: [field], message: field + " is required in production" });
+      } else if (isLocalUrl(url)) {
+        ctx.addIssue({ code: "custom", path: [field], message: field + " must not point to localhost in production" });
+      }
+    };
+
+    requirePublicUrl("API_URL", value.API_URL);
+    requirePublicUrl("WEB_URL", value.WEB_URL);
+    requirePublicUrl("CORS_ORIGIN", value.CORS_ORIGIN);
+
+    if (value.MONGODB_URI.includes("localhost") || value.MONGODB_URI.includes("127.0.0.1")) {
+      ctx.addIssue({ code: "custom", path: ["MONGODB_URI"], message: "MONGODB_URI must not point to localhost in production" });
+    }
+    if (value.REDIS_URL !== undefined ? isLocalUrl(value.REDIS_URL) : isLocalHostName(value.REDIS_HOST)) {
+      ctx.addIssue({ code: "custom", path: [value.REDIS_URL === undefined ? "REDIS_HOST" : "REDIS_URL"], message: "Redis must not point to localhost in production" });
+    }
+    if (value.TRUST_PROXY === undefined) {
+      ctx.addIssue({ code: "custom", path: ["TRUST_PROXY"], message: "TRUST_PROXY is required in production (for example 1 behind Render)" });
+    } else if (value.TRUST_PROXY === "true") {
+      ctx.addIssue({ code: "custom", path: ["TRUST_PROXY"], message: "TRUST_PROXY must not be true; use a hop count or IP/CIDR" });
+    }
+    if (value.EMAIL_DIRECT_DELIVERY) {
+      ctx.addIssue({ code: "custom", path: ["EMAIL_DIRECT_DELIVERY"], message: "EMAIL_DIRECT_DELIVERY must be false in production" });
+    }
+    if (value.EMAIL_ENCRYPTION_KEY === undefined) {
+      ctx.addIssue({ code: "custom", path: ["EMAIL_ENCRYPTION_KEY"], message: "EMAIL_ENCRYPTION_KEY is required in production" });
+    }
+    const googleFields = [value.GOOGLE_CLIENT_ID, value.GOOGLE_CLIENT_SECRET, value.GOOGLE_REDIRECT_URI];
+    const googleConfigured = googleFields.filter((entry) => entry !== undefined).length;
+    if (googleConfigured > 0 && googleConfigured < googleFields.length) {
+      ctx.addIssue({ code: "custom", path: ["GOOGLE_CLIENT_ID"], message: "GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URI must be set together" });
+    }
+  }
 });
 
 export type Environment = z.infer<typeof envSchema>;
@@ -143,7 +196,7 @@ export type Environment = z.infer<typeof envSchema>;
 export function loadEnv(source: Record<string, string | undefined>): Environment {
   const prepared = {
     ...source,
-    API_PORT: toNumber(source.API_PORT),
+    API_PORT: toNumber(source.API_PORT || source.PORT),
     REDIS_PORT: toNumber(source.REDIS_PORT),
     SMTP_PORT: toNumber(source.SMTP_PORT),
     SMTP_SECURE: toBoolean(source.SMTP_SECURE),
@@ -152,6 +205,7 @@ export function loadEnv(source: Record<string, string | undefined>): Environment
     SMTP_GREETING_TIMEOUT: toNumber(source.SMTP_GREETING_TIMEOUT),
     SMTP_SOCKET_TIMEOUT: toNumber(source.SMTP_SOCKET_TIMEOUT),
     RATE_LIMIT_ENABLED: toBoolean(source.RATE_LIMIT_ENABLED),
+    EMAIL_DIRECT_DELIVERY: toBoolean(source.EMAIL_DIRECT_DELIVERY),
     LOGIN_RATE_LIMIT_WINDOW_MS: toNumber(source.LOGIN_RATE_LIMIT_WINDOW_MS),
     LOGIN_RATE_LIMIT_MAX: toNumber(source.LOGIN_RATE_LIMIT_MAX),
     REFRESH_RATE_LIMIT_WINDOW_MS: toNumber(source.REFRESH_RATE_LIMIT_WINDOW_MS),

@@ -535,3 +535,28 @@ test("bootstrap refuses an email that already belongs to another account", async
     }),
   );
 });
+test("a Super Admin with an invalid password is rejected", async (t) => {
+  const passwordHash = await hashPassword("Platform#2026");
+  t.mock.method(TenantModel, "findOne", neverCalled("tenant lookup"));
+  t.mock.method(UserModel, "findOne", () =>
+    selectable({
+      _id: objectId(superAdminId),
+      name: "Platform Owner",
+      email: "owner@example.com",
+      passwordHash,
+      role: "SUPER_ADMIN",
+      status: "ACTIVE",
+    }),
+  );
+
+  await withServer(app, async (baseUrl) => {
+    const response = await fetch(baseUrl + "/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "owner@example.com", password: "Wrong#Password1" }),
+    });
+    assert.equal(response.status, 401);
+    const body = (await response.json()) as { error?: { code?: string } };
+    assert.equal(body.error?.code, "INVALID_CREDENTIALS");
+  });
+});

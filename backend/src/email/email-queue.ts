@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import type { Logger } from "@crm/logger";
-import type { EmailDeliveryJob } from "./delivery.service.js";
+import { EmailServiceUnavailableError, type EmailDeliveryJob } from "./delivery.service.js";
 
 /** Same queue name as the worker package: one email pipeline, not two. */
 export const EMAIL_QUEUE_NAME = "email-processing";
@@ -16,6 +16,8 @@ export interface EmailQueueSettings {
 
 export interface EmailQueue {
   enqueue: (job: EmailDeliveryJob) => Promise<void>;
+  /** Bounded Redis liveness probe for readiness checks. */
+  ping: () => Promise<boolean>;
   close: () => Promise<void>;
 }
 
@@ -102,11 +104,74 @@ export async function startEmailQueue(options: {
       const jobId = emailJobId(job.dedupeKey);
       await queue.add(EMAIL_JOB_NAME, job, jobId === undefined ? {} : { jobId });
     },
+    ping: async () => {
+      try {
+        await connection.ping();
+        return true;
+      } catch {
+        return false;
+      }
+    },
     close: async () => {
       await worker.close();
       await queue.close();
       await workerConnection.quit().catch(() => workerConnection.disconnect());
       await connection.quit().catch(() => connection.disconnect());
     },
+  };
+}
+
+export interface DirectDeliveryOptions {
+  deliver: (job: EmailDeliveryJob) => Promise<void>;
+  /** Called after a successful direct send, for a clearly visible log line. */
+  onDelivered?: (job: EmailDeliveryJob) => void;
+}
+
+/**
+ * Direct SMTP is an explicit development-only mode. Production always uses
+ * BullMQ, even if the flag is set by mistake.
+ */
+export function resolveDirectDeliveryMode(options: {
+  nodeEnv: string | undefined;
+  directDelivery: boolean | undefined;
+}): boolean {
+  return options.directDelivery === true && options.nodeEnv !== "production";
+}
+
+/**
+ * The only bridge from notifications to delivery. When the queue is not
+ * connected it fails loudly unless the caller explicitly enabled the
+ * development-only direct delivery mode.
+ */
+export function createEmailDeliveryHandler(
+  queue: EmailQueue | null,
+  directDelivery?: DirectDeliveryOptions,
+): (job: EmailDeliveryJob) => Promise<void> {
+  const deliveredKeys = new Set<string>();
+  return async (job) => {
+    if (queue) {
+      await queue.enqueue(job);
+      return;
+    }
+    if (!directDelivery) throw new EmailServiceUnavailableError();
+
+    const key = job.dedupeKey;
+    if (key !== undefined && deliveredKeys.has(key)) return;
+    if (key !== undefined) {
+      deliveredKeys.add(key);
+      if (deliveredKeys.size > 1000) {
+        const oldest = deliveredKeys.values().next().value;
+        if (oldest !== undefined) deliveredKeys.delete(oldest);
+      }
+    }
+
+    try {
+      await directDelivery.deliver(job);
+    } catch (error) {
+      // A failed send must not block a retry with the same key.
+      if (key !== undefined) deliveredKeys.delete(key);
+      throw error;
+    }
+    directDelivery.onDelivered?.(job);
   };
 }

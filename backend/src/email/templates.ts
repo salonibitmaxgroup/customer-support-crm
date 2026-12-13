@@ -18,6 +18,10 @@ export interface TicketEmailInput {
   actionUrl: string;
   replyPreview?: string;
   replyAuthorName?: string;
+  description?: string;
+  previousStatus?: string;
+  previousPriority?: string;
+  messageTimestamp?: string;
 }
 
 const BRAND_NAME = "Support CRM";
@@ -77,6 +81,7 @@ const metaRow = (label: string, value: string): string =>
 const metaTable = (input: TicketEmailInput): string => `
 <table class="meta" role="presentation">
   ${metaRow("Reference", "#" + shortReference(input.ticketId))}
+  ${metaRow("Ticket ID", input.ticketId)}
   ${metaRow("Subject", input.subject)}
   ${metaRow("Status", input.status)}
   ${metaRow("Priority", input.priority)}
@@ -96,10 +101,14 @@ const wrapText = (heading: string, input: TicketEmailInput, extra: string, actio
 export function renderTicketCreatedEmail(input: TicketEmailInput): RenderedEmail {
   const heading = "We received your request";
   const intro = "<p>Your ticket was created and our support team will take a look shortly.</p>";
+  const descriptionHtml = input.description
+    ? '<p><strong>Description</strong></p><div class="quote">' + escapeHtml(input.description) + "</div>"
+    : "";
+  const descriptionText = input.description ? "\n\nDescription:\n" + input.description : "";
   return {
     subject: "Ticket created: " + input.subject,
-    html: layout(heading, intro + metaTable(input), input.actionUrl, "View ticket"),
-    text: wrapText(heading, input, "Your ticket was created and our support team will take a look shortly.", input.actionUrl),
+    html: layout(heading, intro + descriptionHtml + metaTable(input), input.actionUrl, "View ticket"),
+    text: wrapText(heading, input, "Your ticket was created and our support team will take a look shortly." + descriptionText, input.actionUrl),
   };
 }
 
@@ -123,41 +132,63 @@ export function renderPublicReplyEmail(input: TicketEmailInput): RenderedEmail {
   const quoteHtml = preview
     ? '<div class="quote">' + escapeHtml(preview) + "</div>"
     : "";
+  const timestampHtml = input.messageTimestamp
+    ? "<p>Message time: " + escapeHtml(input.messageTimestamp) + "</p>"
+    : "";
   return {
-    subject: "New reply: " + input.subject,
-    html: layout(heading, intro + quoteHtml + metaTable(input), input.actionUrl, "Reply in CRM"),
-    text: wrapText(heading, input, intro.replace(/<[^>]+>/g, "") + (preview ? "\n\nReply:\n" + preview : ""), input.actionUrl),
+    subject: "[Ticket #" + shortReference(input.ticketId) + "] New Reply - " + input.subject,
+    html: layout(heading, intro + quoteHtml + timestampHtml + metaTable(input), input.actionUrl, "Reply in CRM"),
+    text: wrapText(
+      heading,
+      input,
+      intro.replace(/<[^>]+>/g, "") +
+        (preview ? "\n\nReply:\n" + preview : "") +
+        (input.messageTimestamp ? "\n\nMessage time: " + input.messageTimestamp : ""),
+      input.actionUrl,
+    ),
   };
 }
 
 export function renderTicketStatusChangedEmail(input: TicketEmailInput): RenderedEmail {
   const heading = "Your ticket status changed";
-  const intro = "<p>The status of your ticket is now <strong>" + escapeHtml(input.status) + "</strong>.</p>";
+  const transition =
+    input.previousStatus === undefined
+      ? "The status of your ticket is now " + input.status + "."
+      : "The status of your ticket changed from " + input.previousStatus + " to " + input.status + ".";
+  const intro = "<p>" + escapeHtml(transition) + "</p>";
   return {
     subject: "Ticket update: " + input.subject,
     html: layout(heading, intro + metaTable(input), input.actionUrl, "View ticket"),
-    text: wrapText(heading, input, "The status of your ticket is now " + input.status + ".", input.actionUrl),
+    text: wrapText(heading, input, transition, input.actionUrl),
   };
 }
 
 export function renderTicketPriorityChangedEmail(input: TicketEmailInput): RenderedEmail {
   const heading = "Your ticket priority changed";
-  const intro = "<p>The priority of your ticket is now <strong>" + escapeHtml(input.priority) + "</strong>.</p>";
+  const transition =
+    input.previousPriority === undefined
+      ? "The priority of your ticket is now " + input.priority + "."
+      : "The priority of your ticket changed from " + input.previousPriority + " to " + input.priority + ".";
+  const intro = "<p>" + escapeHtml(transition) + "</p>";
   return {
     subject: "Priority update: " + input.subject,
     html: layout(heading, intro + metaTable(input), input.actionUrl, "View ticket"),
-    text: wrapText(heading, input, "The priority of your ticket is now " + input.priority + ".", input.actionUrl),
+    text: wrapText(heading, input, transition, input.actionUrl),
   };
 }
 
-export function renderTestEmail(recipientName: string, providerName: string): RenderedEmail {
+export function renderTestEmail(
+  recipientName: string,
+  providerName: string,
+  actionUrl: string,
+): RenderedEmail {
   const heading = "Test email";
   const intro =
-    "<p>This is a test message sent from your " + escapeHtml(providerName) + " configuration. Delivery works.</p>";
+    "<p>This is a test message sent from your " + escapeHtml(providerName) + " configuration. The provider accepted it.</p>";
   return {
     subject: "Support CRM test email",
-    html: layout(heading, intro, "http://localhost:3000/settings/email", "Open settings"),
+    html: layout(heading, intro, actionUrl, "Open settings"),
     text:
-      "Hello " + recipientName + ",\n\nThis is a test message sent from your " + providerName + " configuration. Delivery works.\n\n-- " + BRAND_NAME,
+      "Hello " + recipientName + ",\n\nThis is a test message sent from your " + providerName + " configuration. The provider accepted it.\n\nOpen settings: " + actionUrl + "\n\n-- " + BRAND_NAME,
   };
 }

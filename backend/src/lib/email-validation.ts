@@ -48,3 +48,39 @@ export const smtpConfigurationSchema = z
 export type NotificationPreferencesBody = z.infer<typeof notificationPreferencesSchema>;
 export type SmtpConfigurationBody = z.infer<typeof smtpConfigurationSchema>;
 
+/**
+ * Payload sent by an inbound email provider after it parsed the MIME message.
+ * Attachment content is deliberately not accepted: only safe metadata is
+ * stored, so the CRM never becomes an untrusted file dump.
+ */
+export const inboundEmailSchema = z
+  .object({
+    messageId: z.string().trim().min(1).max(998),
+    from: z.string().trim().toLowerCase().regex(EMAIL_PATTERN, "Sender must be a valid email"),
+    to: z
+      .array(z.string().trim().toLowerCase().regex(EMAIL_PATTERN, "Recipient must be a valid email"))
+      .min(1)
+      .max(20),
+    subject: z.string().max(500).optional(),
+    text: z.string().max(200_000).optional(),
+    html: z.string().max(200_000).optional(),
+    inReplyTo: z.string().max(998).optional(),
+    references: z.array(z.string().max(998)).max(50).optional(),
+    attachments: z
+      .array(
+        z
+          .object({
+            filename: z.string().trim().min(1).max(255),
+            contentType: z.string().max(255).optional(),
+            size: z.number().int().nonnegative().max(25_000_000).optional(),
+          })
+          .strict(),
+      )
+      .max(20)
+      .optional(),
+    receivedAt: z.string().datetime().optional(),
+  })
+  .strict();
+
+export type InboundEmailBody = z.infer<typeof inboundEmailSchema>;
+

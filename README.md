@@ -1,4 +1,4 @@
-﻿# Customer Support CRM
+# Customer Support CRM
 
 Customer Support CRM is a pnpm monorepo containing a Next.js frontend,
 an Express API, shared workspace packages, and an optional BullMQ/Redis worker.

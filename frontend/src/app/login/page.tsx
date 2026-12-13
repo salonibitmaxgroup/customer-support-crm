@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Inbox, ShieldCheck, Users } from "lucide-react";
 import { AnimatedPage } from "@/components/motion/animated-page";
+import { AutoRefresh } from "@/components/auto-refresh";
 import { ApiError } from "@/lib/api";
 import { getCurrentUser, isApiUnavailable } from "@/lib/auth";
 import type { SessionUser } from "@/lib/types";
@@ -73,9 +74,12 @@ export default async function LoginPage() {
             <p className="auth-subtitle">Use your CRM account to continue.</p>
 
             {notice ? (
-              <p className="form-error" role="alert">
-                {notice}
-              </p>
+              <>
+                <AutoRefresh />
+                <p className="form-error" role="alert">
+                  {notice}
+                </p>
+              </>
             ) : null}
 
             <div className="auth-form-slot">

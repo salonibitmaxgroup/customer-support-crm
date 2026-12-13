@@ -36,3 +36,15 @@ export async function enqueueEmailDelivery(job: EmailDeliveryJob): Promise<boole
   await handler(job);
   return true;
 }
+
+/** The email queue is not connected, so no durable delivery is possible. */
+export class EmailServiceUnavailableError extends Error {
+  readonly code = "EMAIL_SERVICE_UNAVAILABLE";
+
+  constructor(
+    message = "Email service is unavailable because the job queue is not connected. Please try again later.",
+  ) {
+    super(message);
+    this.name = "EmailServiceUnavailableError";
+  }
+}

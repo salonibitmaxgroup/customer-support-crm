@@ -1,11 +1,11 @@
 import type { Server } from "node:http";
 import { loadEnv } from "@crm/config";
-import { connectDatabase, disconnectDatabase } from "@crm/database";
+import { connectDatabase, disconnectDatabase, isDatabaseConnected } from "@crm/database";
 import { createLogger } from "@crm/logger";
 import { createApp, parseTrustProxy } from "./app.js";
 import { loadEnvironment } from "./lib/load-env.js";
 import { setEmailDeliveryHandler, type EmailDeliveryJob } from "./email/delivery.service.js";
-import { startEmailQueue } from "./email/email-queue.js";
+import { createEmailDeliveryHandler, resolveDirectDeliveryMode, startEmailQueue } from "./email/email-queue.js";
 import { getEmailSettingsEnvironment } from "./email/email-environment.js";
 import { createEmailProvider } from "./email/provider-factory.js";
 import { createRealtimeServer } from "./realtime/realtime-server.js";
@@ -13,10 +13,22 @@ import { registerSocketAuth } from "./realtime/socket-auth.js";
 import { registerSocketSubscriptions } from "./realtime/socket-subscriptions.js";
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
+const DATABASE_RETRY_INITIAL_MS = 1_000;
+const DATABASE_RETRY_MAX_MS = 15_000;
 
-const listen = (app: ReturnType<typeof createApp>, port: number): Promise<Server> =>
+const wait = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+const listen = (
+  app: ReturnType<typeof createApp>,
+  port: number,
+  host?: string,
+): Promise<Server> =>
   new Promise((resolve, reject) => {
-    const server = app.listen(port);
+    // No host means every interface (IPv4 and IPv6), which Render accepts.
+    const server = host === undefined ? app.listen(port) : app.listen(port, host);
     server.once("listening", () => resolve(server));
     server.once("error", reject);
   });
@@ -30,37 +42,20 @@ async function main(): Promise<void> {
   const env = loadEnv(process.env);
   const logger = createLogger({ service: "api" });
 
-  // Never accept requests before the database is ready.
-  await connectDatabase(env.MONGODB_URI);
+  // The HTTP server starts first, so liveness checks answer while MongoDB is
+  // still connecting. Readiness (/api/ready) reports the real database state.
+  let stopping = false;
 
-  // Bounded in-process idempotency cache for the direct-delivery fallback.
-  const deliveredEmailKeys = new Set<string>();
-  const deliverEmail = async (job: EmailDeliveryJob): Promise<void> => {
-    const key = job.dedupeKey;
-    if (key !== undefined) {
-      if (deliveredEmailKeys.has(key)) return;
-      deliveredEmailKeys.add(key);
-      if (deliveredEmailKeys.size > 1000) {
-        const oldest = deliveredEmailKeys.values().next().value;
-        if (oldest !== undefined) deliveredEmailKeys.delete(oldest);
-      }
-    }
-    try {
-      const bundle = await createEmailProvider(getEmailSettingsEnvironment(), job.tenantId);
-      if (!bundle) {
-        logger.error({ tenantId: job.tenantId }, "Email skipped: email is not configured");
-        return;
-      }
-      const result = await bundle.provider.send(job.message);
-      if (!result.ok) {
-        logger.error({ tenantId: job.tenantId, template: job.template }, "Email delivery failed");
-        throw new Error(result.error ?? "Email delivery failed");
-      }
-    } catch (error) {
-      // A failed delivery must not block a retry with the same key.
-      if (key !== undefined) deliveredEmailKeys.delete(key);
-      throw error;
-    }
+  /**
+   * Send one email. A missing provider is a failure, never a silent success:
+   * the job must be retried or marked failed.
+   */
+  const deliverEmail = async (job: EmailDeliveryJob): Promise<{ messageId?: string }> => {
+    const bundle = await createEmailProvider(getEmailSettingsEnvironment(), job.tenantId);
+    if (!bundle) throw new Error("Email is not configured");
+    const result = await bundle.provider.send(job.message);
+    if (!result.ok) throw new Error(result.error ?? "Email delivery failed");
+    return result.messageId === undefined ? {} : { messageId: result.messageId };
   };
 
   // Durable BullMQ delivery when Redis is available. The queue reuses the same
@@ -72,29 +67,55 @@ async function main(): Promise<void> {
       ...(env.REDIS_URL === undefined ? {} : { url: env.REDIS_URL }),
     },
     logger,
-    deliver: deliverEmail,
+    deliver: async (job) => {
+      await deliverEmail(job);
+    },
   });
 
-  setEmailDeliveryHandler(async (job) => {
-    if (emailQueue) {
-      try {
-        await emailQueue.enqueue(job);
-        return;
-      } catch (error) {
-        // Never silently discard: fall back to direct delivery for this job.
-        logger.error(
-          { err: error, tenantId: job.tenantId },
-          "Email queue unavailable; delivering directly",
-        );
-      }
-    }
-    await deliverEmail(job);
+  // Redis is the only durable path. When it is unavailable the handler fails
+  // loudly instead of bypassing the queue with a direct SMTP send.
+  const directDeliveryEnabled = resolveDirectDeliveryMode({
+    nodeEnv: env.NODE_ENV,
+    directDelivery: env.EMAIL_DIRECT_DELIVERY,
   });
+  if (env.EMAIL_DIRECT_DELIVERY && !directDeliveryEnabled) {
+    logger.error(
+      "EMAIL_DIRECT_DELIVERY is ignored in production: BullMQ is the only delivery path",
+    );
+  } else if (directDeliveryEnabled) {
+    logger.warn(
+      "Development direct email delivery is enabled: messages bypass BullMQ when Redis is unavailable",
+    );
+  }
+  setEmailDeliveryHandler(
+    createEmailDeliveryHandler(
+      emailQueue,
+      directDeliveryEnabled
+        ? {
+            deliver: async (job) => {
+              await deliverEmail(job);
+            },
+            onDelivered: (job) => {
+              logger.warn({ template: job.template }, "Email sent directly (development mode)");
+            },
+          }
+        : undefined,
+    ),
+  );
 
   const app = createApp({
     jwtSecret: env.JWT_SECRET,
     logger,
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
+    databaseReady: isDatabaseConnected,
+    corsOrigins: [env.WEB_URL, ...(env.CORS_ORIGIN === undefined ? [] : [env.CORS_ORIGIN])],
+    isProduction: env.NODE_ENV === "production",
+    ...(env.NODE_ENV === "production"
+      ? {
+          checkEmailQueue: async (): Promise<boolean> =>
+            emailQueue === null ? false : emailQueue.ping(),
+        }
+      : {}),
     rateLimits: {
       enabled: env.RATE_LIMIT_ENABLED,
       login: { windowMs: env.LOGIN_RATE_LIMIT_WINDOW_MS, max: env.LOGIN_RATE_LIMIT_MAX },
@@ -107,16 +128,40 @@ async function main(): Promise<void> {
       },
     },
   });
-  const server = await listen(app, env.API_PORT);
+  const server = await listen(app, env.API_PORT, env.API_HOST);
 
   // Realtime shares the same HTTP server and the same verified identities.
   const io = createRealtimeServer(server, env.CORS_ORIGIN ?? env.WEB_URL);
   registerSocketAuth(io, { jwtSecret: env.JWT_SECRET });
   registerSocketSubscriptions(io);
 
-  logger.info({ port: env.API_PORT }, "API server listening");
+  logger.info(
+    { port: env.API_PORT },
+    "API server listening; connecting to MongoDB in the background",
+  );
+
+  // A slow or unavailable database must not stop the API process: keep
+  // retrying with bounded backoff while /api/ready honestly reports 503.
+  const connectDatabaseWithRetry = async (): Promise<void> => {
+    let retryDelayMs = DATABASE_RETRY_INITIAL_MS;
+    while (!stopping) {
+      try {
+        await connectDatabase(env.MONGODB_URI);
+        if (!stopping) logger.info("MongoDB connection established; API is ready");
+        return;
+      } catch (error) {
+        if (stopping) return;
+        const message = error instanceof Error ? error.message : "Unknown database error";
+        logger.error({ retryInMs: retryDelayMs }, `Database unavailable: ${message}`);
+        await wait(retryDelayMs);
+        retryDelayMs = Math.min(retryDelayMs * 2, DATABASE_RETRY_MAX_MS);
+      }
+    }
+  };
+  void connectDatabaseWithRetry();
 
   const shutdown = (signal: NodeJS.Signals): void => {
+    stopping = true;
     logger.info({ signal }, "Shutting down API server");
 
     // Never hang forever on open connections.
@@ -153,4 +198,3 @@ main().catch(async (error: unknown) => {
   await disconnectDatabase().catch(() => undefined);
   process.exit(1);
 });
-
