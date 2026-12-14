@@ -34,6 +34,33 @@ const isUrl = (value: string): boolean => {
     return false;
   }
 };
+// MongoDB standard connection strings may list several comma-separated hosts.
+// WHATWG URL rejects that form even though the MongoDB driver accepts it.
+const MONGO_SCHEME = /^mongodb(\+srv)?:\/\//i;
+const INVALID_MONGO_CHARACTERS = /[\s"'<>]/;
+const MONGO_HOST_ENTRY = /^(\[[0-9a-fA-F:]+\]|[^:\s\[\]]+)(?::(\d{1,5}))?$/;
+
+/** Lowercase hosts of a MongoDB URI, or [] when it is malformed. */
+export const mongoConnectionHosts = (value: string): string[] => {
+  if (!MONGO_SCHEME.test(value) || INVALID_MONGO_CHARACTERS.test(value)) return [];
+  const authority = value.slice(value.indexOf("://") + 3).split(/[/?]/, 1)[0] ?? "";
+  const hostSection = authority.slice(authority.lastIndexOf("@") + 1);
+  if (hostSection.length === 0) return [];
+  const hosts: string[] = [];
+  for (const entry of hostSection.split(",")) {
+    const match = MONGO_HOST_ENTRY.exec(entry);
+    if (!match) return [];
+    const host = (match[1] ?? "").replace(/^\[|\]$/g, "").toLowerCase();
+    const port = match[2];
+    if (host.length === 0) return [];
+    if (port !== undefined && (Number(port) < 1 || Number(port) > 65535)) return [];
+    hosts.push(host);
+  }
+  return hosts;
+};
+
+export const isMongoConnectionString = (value: string): boolean =>
+  mongoConnectionHosts(value).length > 0;
 
 export const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -69,10 +96,9 @@ export const envSchema = z.object({
   PASSWORD_RESET_RATE_LIMIT_MAX: z.number().int().positive().default(5),
   MONGODB_URI: z
     .string()
-    .refine(isUrl, "MONGODB_URI must be a valid URL")
     .refine(
-      (value) => value.startsWith("mongodb://") || value.startsWith("mongodb+srv://"),
-      "MONGODB_URI must start with mongodb:// or mongodb+srv://",
+      isMongoConnectionString,
+      "MONGODB_URI must be a valid mongodb:// or mongodb+srv:// connection string",
     )
     .default("mongodb://localhost:27017/customer_crm"),
   REDIS_HOST: z.string().min(1, "REDIS_HOST must not be empty").default("localhost"),
@@ -166,7 +192,8 @@ export const envSchema = z.object({
     requirePublicUrl("WEB_URL", value.WEB_URL);
     requirePublicUrl("CORS_ORIGIN", value.CORS_ORIGIN);
 
-    if (value.MONGODB_URI.includes("localhost") || value.MONGODB_URI.includes("127.0.0.1")) {
+    const mongoHosts = mongoConnectionHosts(value.MONGODB_URI);
+    if (mongoHosts.length === 0 || mongoHosts.some((host) => isLocalHostName(host))) {
       ctx.addIssue({ code: "custom", path: ["MONGODB_URI"], message: "MONGODB_URI must not point to localhost in production" });
     }
     if (value.REDIS_URL !== undefined ? isLocalUrl(value.REDIS_URL) : isLocalHostName(value.REDIS_HOST)) {
