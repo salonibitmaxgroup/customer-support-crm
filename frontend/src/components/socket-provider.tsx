@@ -27,12 +27,29 @@ export function useSocketContext(): SocketContextValue {
 }
 
 /** Owns the single realtime connection for the signed-in browser tab. */
-export function SocketProvider({ children }: { children: ReactNode }) {
+export function SocketProvider({
+  children,
+  socketUrl,
+}: {
+  children: ReactNode;
+  /** Resolved Socket.IO origin, or null when realtime is not configured. */
+  socketUrl: string | null;
+}) {
   const [socket, setSocket] = useState<RealtimeSocket | null>(null);
-  const [status, setStatus] = useState<ConnectionStatus>("connecting");
+  const [status, setStatus] = useState<ConnectionStatus>(
+    socketUrl ? "connecting" : "disconnected",
+  );
 
   useEffect(() => {
-    const instance = getSocket();
+    if (!socketUrl) {
+      // No origin means no connection attempt at all. Connecting to "" would
+      // produce a malformed URL and a misleading Offline state.
+      setSocket(null);
+      setStatus("disconnected");
+      return;
+    }
+
+    const instance = getSocket(socketUrl);
     if (!instance) return;
     setSocket(instance);
 
@@ -76,7 +93,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       // change). The next mount requests a fresh short-lived credential.
       disconnectSocket();
     };
-  }, []);
+  }, [socketUrl]);
 
   const value = useMemo(() => ({ socket, status }), [socket, status]);
   return <SocketContext.Provider value={value}>{children}</SocketContext.Provider>;

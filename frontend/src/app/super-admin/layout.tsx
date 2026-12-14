@@ -4,6 +4,7 @@ import { AppShell } from "@/components/app-shell";
 import { AnimatedPage } from "@/components/motion/animated-page";
 import { SocketProvider } from "@/components/socket-provider";
 import { requireUser } from "@/lib/auth";
+import { resolveSocketUrl } from "@/lib/socket-config";
 
 export default async function SuperAdminLayout({ children }: { children: ReactNode }) {
   const user = await requireUser();
@@ -12,7 +13,7 @@ export default async function SuperAdminLayout({ children }: { children: ReactNo
   if (user.role !== "SUPER_ADMIN") redirect("/");
 
   return (
-    <SocketProvider>
+    <SocketProvider socketUrl={resolveSocketUrl(process.env.NEXT_PUBLIC_SOCKET_URL, process.env.API_URL)}>
       <AppShell
         user={user}
         brandHref="/super-admin"

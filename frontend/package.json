@@ -6,7 +6,8 @@
     "dev": "next dev --port 3000",
     "build": "pnpm --filter @crm/contracts build && next build",
     "start": "next start --port 3000",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/lib/socket-config.test.ts"
   },
   "dependencies": {
     "@crm/contracts": "workspace:*",
@@ -24,6 +25,7 @@
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
 }

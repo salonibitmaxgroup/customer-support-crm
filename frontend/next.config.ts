@@ -2,7 +2,10 @@ import type { NextConfig } from "next";
 
 const isProduction = process.env.NODE_ENV === "production";
 const apiUrl = process.env.API_URL ?? "http://localhost:4000";
-const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL ?? "http://localhost:4000";
+// The socket server is the API origin. Treat a blank NEXT_PUBLIC_SOCKET_URL as
+// unset so the CSP still allows the realtime connection in production.
+const socketUrl =
+  process.env.NEXT_PUBLIC_SOCKET_URL?.trim().replace(/\/+$/, "") || apiUrl;
 const socketWsUrl = socketUrl.replace(/^http/, "ws");
 const devSocket = isProduction ? "" : " ws://localhost:3000";
 

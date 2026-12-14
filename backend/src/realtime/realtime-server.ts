@@ -19,13 +19,46 @@ export type RealtimeServer = Server<
 
 let realtimeServer: RealtimeServer | null = null;
 
+/**
+ * Normalize one browser origin. Browsers send origins without a trailing
+ * slash, so a configured value like "https://app.example.com/" must match.
+ * Blank entries are dropped: an empty environment value is not an origin.
+ */
+export function normalizeOrigin(origin: string): string | null {
+  const normalized = origin.trim().replace(/\/+$/, "");
+  return normalized.length === 0 ? null : normalized;
+}
+
+/** Normalize, de-duplicate and drop blank origins, preserving order. */
+export function normalizeOrigins(origins: readonly string[]): string[] {
+  const result: string[] = [];
+  for (const origin of origins) {
+    const normalized = normalizeOrigin(origin);
+    if (normalized !== null && !result.includes(normalized)) result.push(normalized);
+  }
+  return result;
+}
+
 /** Attach Socket.IO to the existing Express HTTP server. */
 export function createRealtimeServer(
   server: HttpServer,
-  allowedOrigin: string,
+  allowedOrigins: string | readonly string[],
 ): RealtimeServer {
+  const origins = normalizeOrigins(
+    typeof allowedOrigins === "string" ? [allowedOrigins] : allowedOrigins,
+  );
+
   const instance: RealtimeServer = new Server(server, {
-    cors: { origin: allowedOrigin, methods: ["GET", "POST"] },
+    ...(origins.length === 0
+      ? {}
+      : { cors: { origin: origins, methods: ["GET", "POST"] } }),
+    // Browsers always send Origin on the handshake. Reject an origin that is
+    // not configured for both polling and WebSocket upgrades. Non-browser
+    // clients send no Origin; the socket credential still authenticates them.
+    allowRequest: (request, callback) => {
+      const origin = request.headers.origin;
+      callback(null, origin === undefined || origins.length === 0 || origins.includes(origin));
+    },
     // Only small JSON events are expected from clients.
     maxHttpBufferSize: 100_000,
   });

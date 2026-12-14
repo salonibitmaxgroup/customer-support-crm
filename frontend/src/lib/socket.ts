@@ -3,11 +3,8 @@ import type { ClientToServerEvents, ServerToClientEvents } from "@crm/contracts"
 
 export type RealtimeSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
-// The browser talks to the Express API for realtime only. Override with
-// NEXT_PUBLIC_SOCKET_URL when the API is not on localhost:4000.
-export const SOCKET_URL = process.env.NEXT_PUBLIC_SOCKET_URL ?? "http://localhost:4000";
-
 let socket: RealtimeSocket | null = null;
+let socketOrigin: string | null = null;
 
 /** Ask the Next.js server for a short-lived socket credential. */
 async function fetchSocketToken(): Promise<string | null> {
@@ -21,12 +18,20 @@ async function fetchSocketToken(): Promise<string | null> {
   }
 }
 
-/** One shared connection per browser tab. Browser only. */
-export function getSocket(): RealtimeSocket | null {
+/**
+ * One shared connection per browser tab. Browser only.
+ *
+ * `url` is resolved by resolveSocketUrl(); this function never receives an
+ * empty string, because `io("")` produces a malformed URL instead of a
+ * same-origin connection.
+ */
+export function getSocket(url: string): RealtimeSocket | null {
   if (typeof window === "undefined") return null;
-  if (socket) return socket;
+  if (socket && socketOrigin === url) return socket;
 
-  socket = io(SOCKET_URL, {
+  socket?.disconnect();
+  socketOrigin = url;
+  socket = io(url, {
     autoConnect: false,
     reconnectionAttempts: 10,
     reconnectionDelayMax: 5000,
@@ -41,4 +46,5 @@ export function getSocket(): RealtimeSocket | null {
 export function disconnectSocket(): void {
   socket?.disconnect();
   socket = null;
+  socketOrigin = null;
 }

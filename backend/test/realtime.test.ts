@@ -15,7 +15,11 @@ import {
   publishTicketAssigned,
   publishTicketEvent,
 } from "../src/realtime/publisher.js";
-import { clearRealtimeServer, createRealtimeServer } from "../src/realtime/realtime-server.js";
+import {
+  clearRealtimeServer,
+  createRealtimeServer,
+  normalizeOrigins,
+} from "../src/realtime/realtime-server.js";
 import { registerSocketAuth } from "../src/realtime/socket-auth.js";
 import { registerSocketSubscriptions } from "../src/realtime/socket-subscriptions.js";
 import { ticketCustomerRoom, ticketStaffRoom, tenantStaffRoom, userRoom } from "../src/realtime/room-names.js";
@@ -560,4 +564,54 @@ test("reassignment revokes the previous agent's ticket room", async (t) => {
   await wait(50);
 
   assert.equal((await io.in(ticketStaffRoom(ticketId)).fetchSockets()).length, 0);
+});
+// --------------------------------------------------------------- Browser CORS
+
+test("normalizes configured origins", () => {
+  assert.deepEqual(
+    normalizeOrigins([
+      " https://app.example.com/ ",
+      "https://app.example.com",
+      "",
+      "http://localhost:3000",
+    ]),
+    ["https://app.example.com", "http://localhost:3000"],
+  );
+});
+
+test("the socket handshake allows every configured origin and rejects others", async (t) => {
+  const httpServer = createServer();
+  // The trailing slash must not prevent the origin from matching.
+  const io = createRealtimeServer(httpServer, [
+    "https://app.example.com/",
+    "https://admin.example.com",
+  ]);
+  await new Promise<void>((resolve) => httpServer.listen(0, resolve));
+  const { port } = httpServer.address() as AddressInfo;
+  t.after(async () => {
+    io.disconnectSockets(true);
+    await new Promise<void>((resolve) => {
+      io.close(() => resolve());
+    });
+    clearRealtimeServer();
+  });
+
+  const handshake = (origin?: string) =>
+    fetch("http://127.0.0.1:" + port + "/socket.io/?EIO=4&transport=polling", {
+      headers: origin === undefined ? {} : { origin },
+    });
+
+  const first = await handshake("https://app.example.com");
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("access-control-allow-origin"), "https://app.example.com");
+  await first.body?.cancel();
+
+  const second = await handshake("https://admin.example.com");
+  assert.equal(second.status, 200);
+  assert.equal(second.headers.get("access-control-allow-origin"), "https://admin.example.com");
+  await second.body?.cancel();
+
+  const rejected = await handshake("https://evil.example.com");
+  assert.equal(rejected.status, 403);
+  await rejected.body?.cancel();
 });

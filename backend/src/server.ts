@@ -103,12 +103,16 @@ async function main(): Promise<void> {
     ),
   );
 
+  // The HTTP API and Socket.IO share one allow-list. Keeping them separate
+  // let a stale CORS_ORIGIN block realtime while REST requests still worked.
+  const corsOrigins = [env.WEB_URL, ...(env.CORS_ORIGIN === undefined ? [] : [env.CORS_ORIGIN])];
+
   const app = createApp({
     jwtSecret: env.JWT_SECRET,
     logger,
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
     databaseReady: isDatabaseConnected,
-    corsOrigins: [env.WEB_URL, ...(env.CORS_ORIGIN === undefined ? [] : [env.CORS_ORIGIN])],
+    corsOrigins,
     isProduction: env.NODE_ENV === "production",
     ...(env.NODE_ENV === "production"
       ? {
@@ -131,7 +135,7 @@ async function main(): Promise<void> {
   const server = await listen(app, env.API_PORT, env.API_HOST);
 
   // Realtime shares the same HTTP server and the same verified identities.
-  const io = createRealtimeServer(server, env.CORS_ORIGIN ?? env.WEB_URL);
+  const io = createRealtimeServer(server, corsOrigins);
   registerSocketAuth(io, { jwtSecret: env.JWT_SECRET });
   registerSocketSubscriptions(io);
 
