@@ -2,6 +2,7 @@ import { google } from "googleapis";
 import { EMAIL_PROVIDER, EmailConfigurationModel } from "@crm/database";
 import { decryptSecret } from "../lib/encryption.js";
 import { GoogleGmailProvider, type GmailSender } from "./google-provider.js";
+import { RelayEmailProvider, type RelayFetch, type SmtpRelaySettings } from "./relay-provider.js";
 import { SmtpEmailProvider } from "./smtp-provider.js";
 import type { EmailProvider } from "./types.js";
 
@@ -25,6 +26,8 @@ export interface EmailEnvironment {
   googleClientSecret?: string;
   googleRedirectUri?: string;
   smtp?: SmtpEnvironmentSettings;
+  /** When set, delivery goes through the protected Vercel SMTP relay. */
+  smtpRelay?: SmtpRelaySettings;
 }
 
 export interface EmailProviderBundle {
@@ -37,6 +40,7 @@ export interface EmailProviderBundle {
 export interface ProviderFactories {
   smtp?: ConstructorParameters<typeof SmtpEmailProvider>[1];
   gmailSender?: (refreshToken: string) => GmailSender;
+  relay?: RelayFetch;
 }
 
 type ConfigFilter = Parameters<typeof EmailConfigurationModel.findOne>[0];
@@ -73,6 +77,18 @@ export async function createEmailProvider(
   tenantId?: string,
   factories: ProviderFactories = {},
 ): Promise<EmailProviderBundle | null> {
+  // A configured relay takes priority: on Render Free, direct SMTP egress is
+  // blocked, but the existing delivery flow and provider contract stay intact.
+  if (env.smtpRelay !== undefined) {
+    const relay = env.smtpRelay;
+    return {
+      provider: new RelayEmailProvider(relay, factories.relay),
+      fromEmail: relay.fromEmail ?? "",
+      ...(relay.fromName === undefined ? {} : { fromName: relay.fromName }),
+      source: "ENVIRONMENT",
+    };
+  }
+
   if (env.smtp !== undefined) {
     const smtp = env.smtp;
     return {

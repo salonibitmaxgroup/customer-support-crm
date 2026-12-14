@@ -4,6 +4,7 @@ import { ActivityModel, CommentModel, EmailConfigurationModel, TenantModel, Tick
 import { encryptSecret, decryptSecret } from "../src/lib/encryption.js";
 import { createOAuthState, verifyOAuthState } from "../src/lib/oauth-state.js";
 import { SmtpEmailProvider } from "../src/email/smtp-provider.js";
+import { RelayEmailProvider } from "../src/email/relay-provider.js";
 import { GoogleGmailProvider } from "../src/email/google-provider.js";
 import { renderPublicReplyEmail, renderTestEmail, renderTicketCreatedEmail, renderTicketStatusChangedEmail } from "../src/email/templates.js";
 import { EmailServiceUnavailableError, setEmailDeliveryHandler, type EmailDeliveryJob } from "../src/email/delivery.service.js";
@@ -16,6 +17,7 @@ import {
   getEmailSettingsEnvironment,
   missingSmtpEnvironment,
   readSmtpEnvironment,
+  readSmtpRelayEnvironment,
 } from "../src/email/email-environment.js";
 import {
   createGoogleAuthorizationUrl,
@@ -916,6 +918,45 @@ test("SMTP environment configuration is parsed and validated", () => {
       error.message.includes("SMTP_USER"),
   );
 
+  // Alias names alone satisfy the same validation.
+  const aliased = loadEnv({
+    ...base,
+    SMTP_HOST: "smtp.gmail.com",
+    SMTP_USER: "user@gmail.com",
+    SMTP_PASS: "app-password",
+    EMAIL_FROM: "user@gmail.com",
+  });
+  assert.equal(aliased.SMTP_PASS, "app-password");
+  assert.equal(aliased.EMAIL_FROM, "user@gmail.com");
+
+  // Empty canonical values count as unset, so the aliases still apply.
+  const withEmptyCanonical = loadEnv({
+    ...base,
+    SMTP_HOST: "smtp.gmail.com",
+    SMTP_USER: "user@gmail.com",
+    SMTP_PASSWORD: "",
+    SMTP_PASS: "app-password",
+    SMTP_FROM_EMAIL: "",
+    EMAIL_FROM: "user@gmail.com",
+  });
+  assert.equal(withEmptyCanonical.SMTP_PASSWORD, undefined);
+  assert.equal(withEmptyCanonical.SMTP_PASS, "app-password");
+  assert.equal(withEmptyCanonical.SMTP_FROM_EMAIL, undefined);
+  assert.equal(withEmptyCanonical.EMAIL_FROM, "user@gmail.com");
+
+  // A password alias does not hide a missing sender.
+  assert.throws(
+    () =>
+      loadEnv({
+        ...base,
+        SMTP_HOST: "smtp.gmail.com",
+        SMTP_USER: "user@gmail.com",
+        SMTP_PASS: "app-password",
+      }),
+    (error: unknown) =>
+      error instanceof Error && error.message.includes("SMTP_FROM_EMAIL"),
+  );
+
   // An invalid port is rejected.
   assert.throws(
     () =>
@@ -942,10 +983,13 @@ test("the test email recipient is validated and unknown fields are rejected", ()
 test("the SMTP environment reader reports missing names, never values", () => {
   const required = ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM_EMAIL"];
   const optional = ["SMTP_PORT", "SMTP_SECURE", "SMTP_REQUIRE_TLS", "SMTP_FROM_NAME"];
-  const saved = new Map([...required, ...optional].map((name) => [name, process.env[name]]));
+  const aliases = ["SMTP_PASS", "EMAIL_FROM"];
+  const saved = new Map(
+    [...required, ...optional, ...aliases].map((name) => [name, process.env[name]]),
+  );
 
   try {
-    for (const name of [...required, ...optional]) delete process.env[name];
+    for (const name of [...required, ...optional, ...aliases]) delete process.env[name];
 
     assert.deepEqual(missingSmtpEnvironment(), required);
     assert.equal(readSmtpEnvironment(), undefined);
@@ -967,6 +1011,49 @@ test("the SMTP environment reader reports missing names, never values", () => {
     assert.equal(settings?.requireTLS, true);
     assert.equal(settings?.fromEmail, "user@gmail.com");
     assert.deepEqual(missingSmtpEnvironment(), []);
+  } finally {
+    for (const [name, value] of saved.entries()) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test("SMTP aliases are accepted and canonical names take priority", () => {
+  const names = [
+    "SMTP_HOST",
+    "SMTP_USER",
+    "SMTP_PASSWORD",
+    "SMTP_PASS",
+    "SMTP_FROM_EMAIL",
+    "EMAIL_FROM",
+  ];
+  const saved = new Map(names.map((name) => [name, process.env[name]]));
+
+  try {
+    for (const name of names) delete process.env[name];
+    process.env.SMTP_HOST = "smtp.example.com";
+    process.env.SMTP_USER = "user@example.com";
+    process.env.SMTP_PASS = "alias-password";
+    process.env.EMAIL_FROM = "alias@example.com";
+
+    assert.deepEqual(missingSmtpEnvironment(), []);
+    const aliased = readSmtpEnvironment();
+    assert.equal(aliased?.password, "alias-password");
+    assert.equal(aliased?.fromEmail, "alias@example.com");
+
+    process.env.SMTP_PASSWORD = "canonical-password";
+    process.env.SMTP_FROM_EMAIL = "canonical@example.com";
+    const canonical = readSmtpEnvironment();
+    assert.equal(canonical?.password, "canonical-password");
+    assert.equal(canonical?.fromEmail, "canonical@example.com");
+
+    // An empty canonical value counts as unset, so the alias is used again.
+    process.env.SMTP_PASSWORD = "  ";
+    process.env.SMTP_FROM_EMAIL = "";
+    const fallback = readSmtpEnvironment();
+    assert.equal(fallback?.password, "alias-password");
+    assert.equal(fallback?.fromEmail, "alias@example.com");
   } finally {
     for (const [name, value] of saved.entries()) {
       if (value === undefined) delete process.env[name];
@@ -1300,4 +1387,169 @@ test("tenant staff notifications never include Super Admin", async (t) => {
   assert.deepEqual(staffFilter[0]?.role, { $in: ["ADMIN", "AGENT"] });
   assert.equal(JSON.stringify(staffFilter[0]).includes("SUPER_ADMIN"), false);
   assert.equal(jobs.length, 2);
+});
+
+// ------------------------------------------------------ SMTP relay provider
+
+test("the SMTP relay environment requires a URL and secret and reads sender aliases", () => {
+  const names = [
+    "SMTP_RELAY_URL",
+    "SMTP_RELAY_SECRET",
+    "SMTP_RELAY_TIMEOUT_MS",
+    "SMTP_FROM_EMAIL",
+    "EMAIL_FROM",
+    "SMTP_FROM_NAME",
+    "SMTP_USER",
+  ];
+  const saved = new Map(names.map((name) => [name, process.env[name]]));
+
+  try {
+    for (const name of names) delete process.env[name];
+    assert.equal(readSmtpRelayEnvironment(), undefined);
+
+    process.env.SMTP_RELAY_URL = "https://crm.example.com/api/email/relay/";
+    assert.equal(readSmtpRelayEnvironment(), undefined);
+
+    process.env.SMTP_RELAY_SECRET = "relay-secret-that-is-long-enough-123456";
+    process.env.EMAIL_FROM = "alias@example.com";
+    process.env.SMTP_FROM_NAME = "Support";
+    process.env.SMTP_RELAY_TIMEOUT_MS = "5000";
+
+    const relay = readSmtpRelayEnvironment();
+    assert.equal(relay?.url, "https://crm.example.com/api/email/relay");
+    assert.equal(relay?.secret, "relay-secret-that-is-long-enough-123456");
+    assert.equal(relay?.fromEmail, "alias@example.com");
+    assert.equal(relay?.fromName, "Support");
+    assert.equal(relay?.timeoutMs, 5000);
+
+    // Canonical sender still wins over the alias.
+    process.env.SMTP_FROM_EMAIL = "canonical@example.com";
+    assert.equal(readSmtpRelayEnvironment()?.fromEmail, "canonical@example.com");
+  } finally {
+    for (const [name, value] of saved.entries()) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test("the SMTP relay is selected over direct SMTP only when configured", async () => {
+  let smtpCreated = 0;
+  const smtpFactory = () => {
+    smtpCreated += 1;
+    return {} as never;
+  };
+  const smtpSettings = {
+    host: "smtp.example.com",
+    port: 465,
+    secure: true,
+    requireTLS: false,
+    user: "user@example.com",
+    password: "password",
+    fromEmail: "from@example.com",
+  };
+
+  const direct = await createEmailProvider({ smtp: smtpSettings }, undefined, {
+    smtp: smtpFactory,
+  });
+  assert.ok(direct?.provider instanceof SmtpEmailProvider);
+  assert.equal(smtpCreated, 1);
+
+  const relayBodies: Array<Record<string, unknown>> = [];
+  const relayFetch = async (url: string, init: RequestInit) => {
+    assert.equal(url, "https://relay.example.com/api/email/relay");
+    relayBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+    return new Response(JSON.stringify({ ok: true, messageId: "relay-1" }), { status: 200 });
+  };
+
+  const relayed = await createEmailProvider(
+    {
+      smtp: smtpSettings,
+      smtpRelay: { url: "https://relay.example.com/api/email/relay", secret: "relay-secret" },
+    },
+    undefined,
+    { smtp: smtpFactory, relay: relayFetch },
+  );
+  assert.ok(relayed?.provider instanceof RelayEmailProvider);
+  // The relay path never builds the direct SMTP transporter.
+  assert.equal(smtpCreated, 1);
+
+  const result = await relayed!.provider.send({
+    to: "customer@example.com",
+    subject: "Subject",
+    text: "Body",
+  });
+  assert.equal(result.ok, true);
+  assert.equal(relayBodies[0]?.operation, "send");
+});
+
+test("the relay provider sends and verifies with the Bearer secret", async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const fetchImpl = async (_url: string, init: RequestInit) => {
+    assert.equal(
+      (init.headers as Record<string, string>).authorization,
+      "Bearer relay-secret",
+    );
+    bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+    return new Response(
+      JSON.stringify({ ok: true, messageId: "m1", accepted: ["customer@example.com"] }),
+      { status: 200 },
+    );
+  };
+
+  const provider = new RelayEmailProvider(
+    { url: "https://relay.example.com", secret: "relay-secret", timeoutMs: 1000 },
+    fetchImpl,
+  );
+
+  assert.equal((await provider.verify()).ok, true);
+  const sent = await provider.send({
+    to: "customer@example.com",
+    subject: "Subject",
+    text: "Body",
+    cc: ["cc@example.com"],
+    replyTo: "reply@example.com",
+  });
+  assert.equal(sent.ok, true);
+  assert.equal(bodies[0]?.operation, "verify");
+  assert.equal(bodies[1]?.operation, "send");
+});
+
+test("the relay provider fails safely on rejection, network errors and timeouts", async () => {
+  const rejected = new RelayEmailProvider(
+    { url: "https://relay.example.com", secret: "secret" },
+    async () => new Response(JSON.stringify({ ok: false }), { status: 502 }),
+  );
+  assert.equal(
+    (await rejected.send({ to: "customer@example.com", subject: "S", text: "T" })).ok,
+    false,
+  );
+
+  const unreachable = new RelayEmailProvider(
+    { url: "https://relay.example.com", secret: "secret" },
+    async () => {
+      throw new Error("connect ECONNREFUSED relay.example.com:443");
+    },
+  );
+  const networkResult = await unreachable.send({
+    to: "customer@example.com",
+    subject: "S",
+    text: "T",
+  });
+  assert.equal(networkResult.ok, false);
+  assert.doesNotMatch(networkResult.error ?? "", /relay\.example\.com|ECONNREFUSED/);
+
+  const slow = new RelayEmailProvider(
+    { url: "https://relay.example.com", secret: "secret", timeoutMs: 10 },
+    (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () =>
+          reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+        );
+      }),
+  );
+  assert.equal(
+    (await slow.send({ to: "customer@example.com", subject: "S", text: "T" })).ok,
+    false,
+  );
 });

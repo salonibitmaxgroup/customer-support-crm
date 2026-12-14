@@ -15,6 +15,13 @@ const toNumber = (value: unknown): unknown => {
   return Number(value);
 };
 
+// Optional string values: an empty value means "not set". This matches the
+// runtime SMTP reader, so an empty canonical name does not block its alias.
+const toOptionalString = (value: unknown): unknown => {
+  if (value === undefined || value === null) return undefined;
+  return String(value).trim() === "" ? undefined : value;
+};
+
 // Convert "true"/"false" strings into booleans before schema validation.
 const toBoolean = (value: unknown): unknown => {
   if (value === undefined || value === null || value === "") return undefined;
@@ -34,6 +41,8 @@ const isUrl = (value: string): boolean => {
     return false;
   }
 };
+// Same simple rule as the User model and the backend email validation.
+const isEmail = (value: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 // MongoDB standard connection strings may list several comma-separated hosts.
 // WHATWG URL rejects that form even though the MongoDB driver accepts it.
 const MONGO_SCHEME = /^mongodb(\+srv)?:\/\//i;
@@ -137,10 +146,22 @@ export const envSchema = z.object({
   SMTP_REQUIRE_TLS: z.boolean().default(true),
   SMTP_USER: z.string().min(1, "SMTP_USER must not be empty").optional(),
   SMTP_PASSWORD: z.string().min(1, "SMTP_PASSWORD must not be empty").optional(),
+  // Accepted fallback for SMTP_PASSWORD. The canonical name takes priority.
+  SMTP_PASS: z.string().min(1, "SMTP_PASS must not be empty").optional(),
   SMTP_FROM_EMAIL: z
     .string()
-    .refine((value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value), "SMTP_FROM_EMAIL must be a valid email address")
+    .refine(isEmail, "SMTP_FROM_EMAIL must be a valid email address")
     .optional(),
+  // Accepted fallback for SMTP_FROM_EMAIL. The canonical name takes priority.
+  EMAIL_FROM: z.string().refine(isEmail, "EMAIL_FROM must be a valid email address").optional(),
+  // Protected Vercel relay. When set, the API sends email over HTTPS instead
+  // of opening an outbound SMTP connection.
+  SMTP_RELAY_URL: z.string().refine(isUrl, "SMTP_RELAY_URL must be a valid URL").optional(),
+  SMTP_RELAY_SECRET: z
+    .string()
+    .min(32, "SMTP_RELAY_SECRET must be at least 32 characters long")
+    .optional(),
+  SMTP_RELAY_TIMEOUT_MS: z.number().int().positive().optional(),
   SMTP_FROM_NAME: z.string().min(1).max(120).optional(),
   SMTP_CONNECTION_TIMEOUT: z.number().int().positive().default(15000),
   SMTP_GREETING_TIMEOUT: z.number().int().positive().default(15000),
@@ -150,21 +171,53 @@ export const envSchema = z.object({
     value.SMTP_HOST,
     value.SMTP_USER,
     value.SMTP_PASSWORD,
+    value.SMTP_PASS,
     value.SMTP_FROM_EMAIL,
+    value.EMAIL_FROM,
   ].some((entry) => entry !== undefined);
   if (smtpConfigured) {
-
-  const required: Array<[keyof typeof value, string]> = [
-    ["SMTP_HOST", "SMTP_HOST is required when SMTP is configured"],
-    ["SMTP_USER", "SMTP_USER is required when SMTP is configured"],
-    ["SMTP_PASSWORD", "SMTP_PASSWORD is required when SMTP is configured"],
-    ["SMTP_FROM_EMAIL", "SMTP_FROM_EMAIL is required when SMTP is configured"],
-  ];
-  for (const [field, message] of required) {
-    if (value[field] === undefined) {
-      ctx.addIssue({ code: "custom", path: [field], message });
+    const required: Array<[keyof typeof value, string]> = [
+      ["SMTP_HOST", "SMTP_HOST is required when SMTP is configured"],
+      ["SMTP_USER", "SMTP_USER is required when SMTP is configured"],
+    ];
+    for (const [field, message] of required) {
+      if (value[field] === undefined) {
+        ctx.addIssue({ code: "custom", path: [field], message });
+      }
+    }
+    if (value.SMTP_PASSWORD === undefined && value.SMTP_PASS === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["SMTP_PASSWORD"],
+        message: "SMTP_PASSWORD (or SMTP_PASS) is required when SMTP is configured",
+      });
+    }
+    if (value.SMTP_FROM_EMAIL === undefined && value.EMAIL_FROM === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["SMTP_FROM_EMAIL"],
+        message: "SMTP_FROM_EMAIL (or EMAIL_FROM) is required when SMTP is configured",
+      });
     }
   }
+
+  if ((value.SMTP_RELAY_URL === undefined) !== (value.SMTP_RELAY_SECRET === undefined)) {
+    ctx.addIssue({
+      code: "custom",
+      path: [value.SMTP_RELAY_URL === undefined ? "SMTP_RELAY_URL" : "SMTP_RELAY_SECRET"],
+      message: "SMTP_RELAY_URL and SMTP_RELAY_SECRET must be set together",
+    });
+  }
+  if (
+    value.SMTP_RELAY_URL !== undefined &&
+    value.NODE_ENV === "production" &&
+    !value.SMTP_RELAY_URL.startsWith("https://")
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["SMTP_RELAY_URL"],
+      message: "SMTP_RELAY_URL must use https in production",
+    });
   }
 
   if (value.NODE_ENV === "production") {
@@ -226,6 +279,14 @@ export function loadEnv(source: Record<string, string | undefined>): Environment
     API_PORT: toNumber(source.API_PORT || source.PORT),
     REDIS_PORT: toNumber(source.REDIS_PORT),
     SMTP_PORT: toNumber(source.SMTP_PORT),
+    SMTP_HOST: toOptionalString(source.SMTP_HOST),
+    SMTP_USER: toOptionalString(source.SMTP_USER),
+    SMTP_PASSWORD: toOptionalString(source.SMTP_PASSWORD),
+    SMTP_PASS: toOptionalString(source.SMTP_PASS),
+    SMTP_FROM_EMAIL: toOptionalString(source.SMTP_FROM_EMAIL),
+    EMAIL_FROM: toOptionalString(source.EMAIL_FROM),
+    SMTP_FROM_NAME: toOptionalString(source.SMTP_FROM_NAME),
+    SMTP_RELAY_TIMEOUT_MS: toNumber(source.SMTP_RELAY_TIMEOUT_MS),
     SMTP_SECURE: toBoolean(source.SMTP_SECURE),
     SMTP_REQUIRE_TLS: toBoolean(source.SMTP_REQUIRE_TLS),
     SMTP_CONNECTION_TIMEOUT: toNumber(source.SMTP_CONNECTION_TIMEOUT),

@@ -7,7 +7,7 @@
     "build": "pnpm --filter @crm/contracts build && next build",
     "start": "next start --port 3000",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/lib/socket-config.test.ts"
+    "test": "tsx --test src/lib/socket-config.test.ts src/lib/email-relay.test.ts"
   },
   "dependencies": {
     "@crm/contracts": "workspace:*",
@@ -16,13 +16,16 @@
     "gsap": "^3.15.1",
     "lucide-react": "^1.89.0",
     "next": "16.5.1",
+    "nodemailer": "^10.6.5",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "recharts": "^3.11.3",
-    "socket.io-client": "^4.8.4"
+    "socket.io-client": "^4.8.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "tsx": "^4.23.15",

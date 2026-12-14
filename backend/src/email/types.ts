@@ -3,6 +3,9 @@ import type { EmailProviderName } from "@crm/database";
 /** One email to deliver. Rendered content only: no secrets. */
 export interface EmailMessage {
   to: string;
+  /** Optional secondary recipients. Never used by notification rules. */
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   html: string;
   text: string;

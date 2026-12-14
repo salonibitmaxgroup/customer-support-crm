@@ -54,6 +54,11 @@ Backend variables:
 - Worker/Redis (only when the worker is deployed): `REDIS_HOST`, `REDIS_PORT`,
   or `REDIS_URL`
 
+SMTP names are compatible with both common conventions. `SMTP_PASSWORD` and
+`SMTP_FROM_EMAIL` are canonical; `SMTP_PASS` and `EMAIL_FROM` are accepted as
+fallbacks. When both names are set, the canonical value wins. `EMAIL_PROVIDER=smtp`
+continues to select SMTP.
+
 The API validates configuration at startup and stops with an error naming the
 invalid variables. It never prints their values.
 
@@ -121,6 +126,49 @@ checks and for readiness probes after MongoDB connects.
   mapping, message-id threading storage, and attachment storage. The current
   Gmail scope is send-only, so Gmail receiving is not enabled.
 
+## 8b. SMTP relay on Vercel (for Render Free)
+
+Render Free web services block outbound SMTP on ports 25, 465 and 587. Keep the
+existing email flow, but forward it over HTTPS to the protected Vercel Function
+at `frontend/src/app/api/email/relay/route.ts`.
+
+Vercel project (root directory `frontend/`), private environment variables:
+
+- `SMTP_HOST` - `mail.btclienterminal.com`
+- `SMTP_PORT` - `465`
+- `SMTP_SECURE` - `true` (implicit TLS)
+- `SMTP_USER` - SMTP login
+- `SMTP_PASSWORD` - SMTP password (or `SMTP_PASS`)
+- `SMTP_FROM_EMAIL` - sender address (or `EMAIL_FROM`)
+- `SMTP_FROM_NAME` - optional display name
+- `SMTP_RELAY_SECRET` - 32+ random characters, shared with Render
+- `SMTP_RELAY_TIMEOUT_MS` - optional, default `25000`
+
+Never prefix these with `NEXT_PUBLIC_`: they must stay server-side.
+
+Render service, environment variables:
+
+- `SMTP_RELAY_URL` - `https://<your-vercel-app>/api/email/relay`
+- `SMTP_RELAY_SECRET` - the same value as Vercel
+- `SMTP_RELAY_TIMEOUT_MS` - optional
+
+When `SMTP_RELAY_URL` is set, the API uses the relay and does not open a direct
+SMTP connection. When it is absent, the existing direct-SMTP behavior is kept.
+The relay requires `Authorization: Bearer <SMTP_RELAY_SECRET>`, accepts only
+validated fields and always uses the server-configured sender. It never returns
+credentials.
+
+Deploy order:
+
+1. Deploy the Vercel frontend with the relay variables and secret.
+2. Set `SMTP_RELAY_URL` and `SMTP_RELAY_SECRET` on Render.
+3. Redeploy or restart the Render service.
+4. Sign in as a tenant admin and use Settings > Email > Test connection.
+5. Send one real ticket notification and confirm the Render log has no SMTP
+   connection error.
+
+Removing the relay: delete `SMTP_RELAY_URL` from Render, then redeploy. Direct
+SMTP remains available on a paid Render instance.
 ## 9. Reverse proxy and TLS
 
 Terminate TLS at the proxy. Forward `/api` and Socket.IO traffic to the API
