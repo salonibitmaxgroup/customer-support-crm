@@ -14,6 +14,7 @@ import { createAuthRouter } from "./routes/auth.routes.js";
 import { createCustomerRouter } from "./routes/customer.routes.js";
 import { createEmailRouter } from "./routes/email.routes.js";
 import { createHealthRouter } from "./routes/health.routes.js";
+import { createLiveChatRouter } from "./routes/livechat.routes.js";
 import { createPlatformRouter } from "./routes/platform.routes.js";
 import { createTicketRouter } from "./routes/ticket.routes.js";
 
@@ -163,6 +164,7 @@ export function createApp({
   );
   app.use("/api/platform", createPlatformRouter({ jwtSecret }));
   app.use("/api/email", createEmailRouter({ jwtSecret }));
+  app.use("/api/livechat", createLiveChatRouter({ jwtSecret }));
 
   // Unknown routes return JSON, not Express HTML.
   app.use(notFoundHandler);

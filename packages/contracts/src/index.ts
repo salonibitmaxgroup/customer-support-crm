@@ -6,6 +6,7 @@ export * from "./agent.js";
 export * from "./comment.js";
 export * from "./activity.js";
 export * from "./realtime.js";
+export * from "./livechat.js";
 export * from "./email.js";
 export * from "./platform.js";
 

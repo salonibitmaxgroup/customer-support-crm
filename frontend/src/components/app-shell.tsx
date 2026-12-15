@@ -10,6 +10,8 @@ import { ConnectionStatus } from "./connection-status";
 import { DirectoryLive } from "./directory-live";
 import { DockNavigation } from "./dock-navigation";
 import { NotificationToasts } from "./notification-toasts";
+import { AgentLiveChat } from "./livechat/agent-live-chat";
+import { CustomerLiveChat } from "./livechat/customer-live-chat";
 
 interface AppShellProps {
   user: SessionUser;
@@ -64,6 +66,8 @@ export function AppShell({
       <TicketsLive />
       <DirectoryLive />
       <NotificationToasts />
+      {user.role === "CUSTOMER" ? <CustomerLiveChat /> : null}
+      {user.role === "AGENT" ? <AgentLiveChat agentId={user.id} /> : null}
     </div>
   );
 }

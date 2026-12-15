@@ -7,6 +7,35 @@
 
 import type { ActivityAction } from "./activity.js";
 import type { CommentVisibility } from "./comment.js";
+import type {
+  LiveChatAcceptInput,
+  LiveChatAcceptResult,
+  LiveChatAssignedPayload,
+  LiveChatEndInput,
+  LiveChatEndResult,
+  LiveChatEndedPayload,
+  LiveChatIncomingPayload,
+  LiveChatMessageEvent,
+  LiveChatMessageInput,
+  LiveChatMessageResult,
+  LiveChatOpenInput,
+  LiveChatOpenResult,
+  LiveChatPresencePayload,
+  LiveChatReactionInput,
+  LiveChatReactionPayload,
+  LiveChatReactionResult,
+  LiveChatReceiptInput,
+  LiveChatReceiptPayload,
+  LiveChatReceiptResult,
+  LiveChatRequestInput,
+  LiveChatRequestResult,
+  LiveChatRequeuedPayload,
+  LiveChatSearchInput,
+  LiveChatSearchResult,
+  LiveChatSyncResult,
+  LiveChatTypingInput,
+  LiveChatTypingPayload,
+} from "./livechat.js";
 import type { TicketPriority, TicketStatus } from "./ticket.js";
 
 export type RealtimeRole = "SUPER_ADMIN" | "ADMIN" | "AGENT" | "CUSTOMER";
@@ -110,6 +139,15 @@ export interface ServerToClientEvents {
   "activity:created": (payload: ActivityRealtimeEvent) => void;
   "directory:changed": (payload: DirectoryChangedPayload) => void;
   "notification:new": (payload: NotificationPayload) => void;
+  "livechat:incoming": (payload: LiveChatIncomingPayload) => void;
+  "livechat:assigned": (payload: LiveChatAssignedPayload) => void;
+  "livechat:message:new": (payload: LiveChatMessageEvent) => void;
+  "livechat:ended": (payload: LiveChatEndedPayload) => void;
+  "livechat:requeued": (payload: LiveChatRequeuedPayload) => void;
+  "livechat:receipt": (payload: LiveChatReceiptPayload) => void;
+  "livechat:typing:update": (payload: LiveChatTypingPayload) => void;
+  "livechat:presence": (payload: LiveChatPresencePayload) => void;
+  "livechat:reaction:update": (payload: LiveChatReactionPayload) => void;
 }
 
 export interface TicketSubscription {
@@ -128,4 +166,42 @@ export interface ClientToServerEvents {
     ack?: (result: SubscriptionResult) => void,
   ) => void;
   "ticket:unsubscribe": (payload: TicketSubscription) => void;
+  "livechat:request": (
+    payload: LiveChatRequestInput,
+    ack?: (result: LiveChatRequestResult) => void,
+  ) => void;
+  "livechat:accept": (
+    payload: LiveChatAcceptInput,
+    ack?: (result: LiveChatAcceptResult) => void,
+  ) => void;
+  "livechat:message": (
+    payload: LiveChatMessageInput,
+    ack?: (result: LiveChatMessageResult) => void,
+  ) => void;
+  "livechat:end": (
+    payload: LiveChatEndInput,
+    ack?: (result: LiveChatEndResult) => void,
+  ) => void;
+  "livechat:open": (
+    payload: LiveChatOpenInput,
+    ack?: (result: LiveChatOpenResult) => void,
+  ) => void;
+  "livechat:sync": (ack?: (result: LiveChatSyncResult) => void) => void;
+  "livechat:delivered": (
+    payload: LiveChatReceiptInput,
+    ack?: (result: LiveChatReceiptResult) => void,
+  ) => void;
+  "livechat:read": (
+    payload: LiveChatReceiptInput,
+    ack?: (result: LiveChatReceiptResult) => void,
+  ) => void;
+  "livechat:typing": (payload: LiveChatTypingInput) => void;
+  "livechat:reaction": (
+    payload: LiveChatReactionInput,
+    ack?: (result: LiveChatReactionResult) => void,
+  ) => void;
+  "livechat:search": (
+    payload: LiveChatSearchInput,
+    ack?: (result: LiveChatSearchResult) => void,
+  ) => void;
 }

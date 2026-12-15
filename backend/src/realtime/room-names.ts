@@ -4,6 +4,12 @@ export const userRoom = (userId: string): string => `user:${userId}`;
 
 export const tenantStaffRoom = (tenantId: string): string => `tenant:${tenantId}:staff`;
 
+/** Online agents of one tenant. Presence is membership of this room. */
+export const tenantAgentsRoom = (tenantId: string): string => `tenant:${tenantId}:agents`;
+
+/** One live-chat conversation: only the owning customer and assigned agent. */
+export const liveChatRoom = (conversationId: string): string => `livechat:${conversationId}`;
+
 export const ticketStaffRoom = (ticketId: string): string => `ticket:${ticketId}:staff`;
 
 export const ticketCustomerRoom = (ticketId: string): string => `ticket:${ticketId}:customers`;

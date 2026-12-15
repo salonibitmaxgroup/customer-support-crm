@@ -17,8 +17,8 @@
     "jose": "^6.3.1"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "dev": "tsc --watch --preserveWatchOutput -p tsconfig.json",
+    "build": "node init && tsc -p tsconfig.json",
+    "dev": "node init && tsc --watch --preserveWatchOutput -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   }
 }
