@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { EventEmitter } from "node:events";
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import type { Logger } from "@crm/logger";
@@ -18,7 +19,106 @@ export interface EmailQueue {
   enqueue: (job: EmailDeliveryJob) => Promise<void>;
   /** Bounded Redis liveness probe for readiness checks. */
   ping: () => Promise<boolean>;
+  /** The worker loop is ready, running and not paused. */
+  isWorkerReady: () => boolean;
   close: () => Promise<void>;
+}
+
+export interface WorkerReadinessSource {
+  isRunning(): boolean;
+  isPaused(): boolean;
+}
+
+export interface WorkerReadinessTracker {
+  markReady: () => void;
+  markUnavailable: () => void;
+  /** Terminal: shutdown must never be overwritten by a later event. */
+  markStopped: () => void;
+  isReady: () => boolean;
+}
+
+/**
+ * Tracks BullMQ Worker readiness from lifecycle events.
+ *
+ * Never awaits waitUntilReady(): it can hang while Redis reconnects, which
+ * would stall the readiness endpoint. A paused or stopped worker is not ready.
+ * Ordinary job failures are not worker failures and do not affect this flag.
+ */
+export function createWorkerReadinessTracker(
+  worker: WorkerReadinessSource,
+): WorkerReadinessTracker {
+  let trackedReady = false;
+  let stopped = false;
+  return {
+    markReady: () => {
+      if (!stopped) trackedReady = true;
+    },
+    markUnavailable: () => {
+      trackedReady = false;
+    },
+    markStopped: () => {
+      stopped = true;
+      trackedReady = false;
+    },
+    isReady: () => !stopped && trackedReady && worker.isRunning() && !worker.isPaused(),
+  };
+}
+
+/**
+ * Wire worker lifecycle events into the tracker.
+ *
+ * BullMQ 6.7.14 emits ready only once, from the Worker constructor. The
+ * Worker's own blocking connection emits ready again after every reconnect,
+ * so that event is used only to recover from an earlier error: it can never
+ * mark readiness before the worker's own first ready. Shutdown is terminal.
+ */
+export function bindWorkerReadiness(
+  readiness: WorkerReadinessTracker,
+  worker: EventEmitter,
+  connection: EventEmitter,
+): void {
+  let errored = false;
+
+  worker.on("ready", () => {
+    errored = false;
+    readiness.markReady();
+  });
+  worker.on("error", () => {
+    errored = true;
+    readiness.markUnavailable();
+  });
+  worker.on("closing", () => readiness.markStopped());
+  worker.on("closed", () => readiness.markStopped());
+
+  connection.on("ready", () => {
+    if (!errored) return;
+    errored = false;
+    readiness.markReady();
+  });
+}
+
+const PING_TIMEOUT_MS = 2_000;
+
+/** A Redis probe that can never leave /api/ready hanging. */
+export async function pingWithTimeout(
+  connection: { ping: () => Promise<string> },
+  timeoutMs: number = PING_TIMEOUT_MS,
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([
+      connection.ping(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Redis PING timed out")), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+    return result === "PONG";
+  } catch {
+    return false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /** Stable BullMQ job id, so a retried business action cannot duplicate mail. */
@@ -66,25 +166,45 @@ export async function startEmailQueue(options: {
     return null;
   }
 
-  const queue = new Queue<EmailDeliveryJob>(EMAIL_QUEUE_NAME, {
-    connection,
-    defaultJobOptions: {
-      attempts: 5,
-      backoff: { type: "exponential", delay: 5_000 },
-      removeOnComplete: { age: 60 * 60, count: 1_000 },
-      removeOnFail: { age: 24 * 60 * 60 },
-    },
-  });
+  let queue: Queue<EmailDeliveryJob> | null = null;
+  let workerConnection: Redis | null = null;
+  let worker: Worker<EmailDeliveryJob>;
+  try {
+    queue = new Queue<EmailDeliveryJob>(EMAIL_QUEUE_NAME, {
+      connection,
+      defaultJobOptions: {
+        attempts: 5,
+        backoff: { type: "exponential", delay: 5_000 },
+        removeOnComplete: { age: 60 * 60, count: 1_000 },
+        removeOnFail: { age: 24 * 60 * 60 },
+      },
+    });
 
-  // A worker needs its own blocking connection.
-  const workerConnection = connection.duplicate();
-  const worker = new Worker<EmailDeliveryJob>(
-    EMAIL_QUEUE_NAME,
-    async (job) => {
-      await deliver(job.data);
-    },
-    { connection: workerConnection, concurrency: 2 },
-  );
+    // A worker needs its own blocking connection.
+    workerConnection = connection.duplicate();
+    worker = new Worker<EmailDeliveryJob>(
+      EMAIL_QUEUE_NAME,
+      async (job) => {
+        await deliver(job.data);
+      },
+      { connection: workerConnection, concurrency: 2 },
+    );
+  } catch {
+    // Keep the API up: readiness reports the queue down instead of crashing.
+    logger.warn("Email queue could not start; email delivery is unavailable");
+    await queue?.close().catch(() => undefined);
+    workerConnection?.disconnect();
+    connection.disconnect();
+    return null;
+  }
+  if (!queue || !workerConnection) return null;
+
+  // BullMQ 6.7.14 emits ready, closing and closed. Ordinary job failures
+  // ("failed") are not worker outages and must not flip this flag.
+  const readiness = createWorkerReadinessTracker(worker);
+  // Recovery must follow the Worker's blocking connection, not the main
+  // Queue connection: the Worker owns a duplicated ioredis client.
+  bindWorkerReadiness(readiness, worker, workerConnection);
 
   worker.on("completed", (job) => {
     logger.info({ jobId: job.id }, "Email job completed");
@@ -99,26 +219,31 @@ export async function startEmailQueue(options: {
     logger.error({ err: error }, "Email worker error");
   });
 
+  const activeQueue = queue;
+  const activeWorkerConnection = workerConnection;
   return {
     enqueue: async (job) => {
       const jobId = emailJobId(job.dedupeKey);
-      await queue.add(EMAIL_JOB_NAME, job, jobId === undefined ? {} : { jobId });
+      await activeQueue.add(EMAIL_JOB_NAME, job, jobId === undefined ? {} : { jobId });
     },
-    ping: async () => {
-      try {
-        await connection.ping();
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    ping: () => pingWithTimeout(connection),
+    isWorkerReady: () => readiness.isReady(),
     close: async () => {
+      // Readiness must never look healthy once shutdown has started.
+      readiness.markStopped();
       await worker.close();
-      await queue.close();
-      await workerConnection.quit().catch(() => workerConnection.disconnect());
+      await activeQueue.close();
+      await activeWorkerConnection.quit().catch(() => activeWorkerConnection.disconnect());
       await connection.quit().catch(() => connection.disconnect());
     },
   };
+}
+
+/** Readiness = Redis reachable AND the worker loop is usable. */
+export async function emailQueueReady(queue: EmailQueue | null): Promise<boolean> {
+  if (queue === null) return false;
+  if (!(await queue.ping())) return false;
+  return queue.isWorkerReady();
 }
 
 export interface DirectDeliveryOptions {

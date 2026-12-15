@@ -197,7 +197,7 @@ origin. Cookies are `HttpOnly`; use HTTPS in production.
 ## 7. Health, readiness and rate limits
 
 - `GET /api/health` - liveness only. Returns 200 while the API process can answer requests.
-- `GET /api/ready` - readiness. Pings MongoDB and returns 200 only when it answers, otherwise 503 with `{"status":"not_ready","checks":{"database":"down"}}`. Neither endpoint returns connection strings, credentials or stack traces.
+- `GET /api/ready` - readiness. Pings MongoDB and returns 200 only when it answers, otherwise 503 with `{"status":"not_ready","checks":{"database":"down"}}`. In production it also requires the Redis PING and a ready, running, unpaused email worker; otherwise it returns 503 with `emailQueue: "down"`. Neither endpoint returns connection strings, credentials or stack traces.
 
 Sensitive routes are rate limited with `express-rate-limit`:
 

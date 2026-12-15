@@ -5,12 +5,13 @@ import { createLogger } from "@crm/logger";
 import { createApp, parseTrustProxy } from "./app.js";
 import { loadEnvironment } from "./lib/load-env.js";
 import { setEmailDeliveryHandler, type EmailDeliveryJob } from "./email/delivery.service.js";
-import { createEmailDeliveryHandler, resolveDirectDeliveryMode, startEmailQueue } from "./email/email-queue.js";
+import { createEmailDeliveryHandler, emailQueueReady, resolveDirectDeliveryMode, startEmailQueue } from "./email/email-queue.js";
 import { getEmailSettingsEnvironment } from "./email/email-environment.js";
 import { createEmailProvider } from "./email/provider-factory.js";
 import { createRealtimeServer } from "./realtime/realtime-server.js";
 import { registerSocketAuth } from "./realtime/socket-auth.js";
 import { registerSocketSubscriptions } from "./realtime/socket-subscriptions.js";
+import { registerLiveChatHandlers } from "./realtime/livechat.js";
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 const DATABASE_RETRY_INITIAL_MS = 1_000;
@@ -116,8 +117,7 @@ async function main(): Promise<void> {
     isProduction: env.NODE_ENV === "production",
     ...(env.NODE_ENV === "production"
       ? {
-          checkEmailQueue: async (): Promise<boolean> =>
-            emailQueue === null ? false : emailQueue.ping(),
+          checkEmailQueue: (): Promise<boolean> => emailQueueReady(emailQueue),
         }
       : {}),
     rateLimits: {
@@ -138,6 +138,12 @@ async function main(): Promise<void> {
   const io = createRealtimeServer(server, corsOrigins);
   registerSocketAuth(io, { jwtSecret: env.JWT_SECRET });
   registerSocketSubscriptions(io);
+  // Live chat stays unavailable until the deployment index is verified.
+  let liveChatAvailable = false;
+  registerLiveChatHandlers(io, {
+    isAvailable: () => liveChatAvailable,
+    logError: (event, error) => logger.error({ err: error, event }, "Live chat event failed"),
+  });
 
   logger.info(
     { port: env.API_PORT },
@@ -151,6 +157,23 @@ async function main(): Promise<void> {
     while (!stopping) {
       try {
         await connectDatabase(env.MONGODB_URI);
+
+        // Never run live chat silently without the unique active-chat index.
+        // A missing or invalid index logs an actionable error and leaves the
+        // rest of the CRM fully available.
+        const { LiveChatConversationModel, verifyActiveIndex } = await import("@crm/database");
+        const { prepareLiveChatAvailability } = await import(
+          "./realtime/livechat-availability.js"
+        );
+        liveChatAvailable = await prepareLiveChatAvailability({
+          // Mongoose builds declared indexes lazily. On a fresh database the
+          // index may still be in flight, so wait for it before verifying.
+          initIndex: () => LiveChatConversationModel.init(),
+          verifyIndex: verifyActiveIndex,
+          onReady: () => logger.info("Live chat realtime ready"),
+          onError: (message) => logger.error(message),
+        });
+
         if (!stopping) logger.info("MongoDB connection established; API is ready");
         return;
       } catch (error) {

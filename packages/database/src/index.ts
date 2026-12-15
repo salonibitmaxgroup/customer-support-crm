@@ -173,6 +173,48 @@ export {
 } from "./models/team.model.js";
 
 export {
+  LIVE_CHAT_ACTIVE_INDEX_NAME,
+  LIVE_CHAT_COLLECTION_NAME,
+  planActiveKeyBackfill,
+  validateActiveIndex,
+  verifyActiveIndex,
+  type ActiveIndexCheck,
+  type ActiveKeyBackfillPlan,
+  type ActiveKeyDocument,
+  type IndexSpecLike,
+} from "./livechat-active-index.js";
+
+export {
+  LIVE_CHAT_ACTIVE_KEY,
+  LIVE_CHAT_STATUS,
+  LiveChatConversationModel,
+  liveChatConversationSchema,
+  type LiveChatConversation,
+  type LiveChatConversationDocument,
+  type LiveChatStatus,
+} from "./models/live-chat-conversation.model.js";
+
+export {
+  LIVE_CHAT_REACTION_EMOJIS,
+  LIVE_CHAT_SENDER_ROLE,
+  LiveChatMessageModel,
+  liveChatMessageSchema,
+  type LiveChatAttachmentMeta,
+  type LiveChatMessage,
+  type LiveChatMessageDocument,
+  type LiveChatReaction,
+  type LiveChatReactionEmoji,
+  type LiveChatSenderRole,
+} from "./models/live-chat-message.model.js";
+
+export {
+  LiveChatAttachmentModel,
+  liveChatAttachmentSchema,
+  type LiveChatAttachment,
+  type LiveChatAttachmentDocument,
+} from "./models/live-chat-attachment.model.js";
+
+export {
   ROUTING_ASSIGNMENT_MODE,
   RoutingSettingsModel,
   UNASSIGNED_HANDLING,

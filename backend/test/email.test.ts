@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { test, type TestContext } from "node:test";
 import { ActivityModel, CommentModel, EmailConfigurationModel, TenantModel, TicketModel, UserModel, emailConfigurationSchema } from "@crm/database";
 import { encryptSecret, decryptSecret } from "../src/lib/encryption.js";
@@ -10,7 +11,7 @@ import { renderPublicReplyEmail, renderTestEmail, renderTicketCreatedEmail, rend
 import { EmailServiceUnavailableError, setEmailDeliveryHandler, type EmailDeliveryJob } from "../src/email/delivery.service.js";
 import { createEmailProvider } from "../src/email/provider-factory.js";
 import { withTicketMarker } from "../src/email/notification.service.js";
-import { createEmailDeliveryHandler, emailJobId, resolveDirectDeliveryMode } from "../src/email/email-queue.js";
+import { bindWorkerReadiness, createEmailDeliveryHandler, createWorkerReadinessTracker, emailJobId, emailQueueReady, pingWithTimeout, resolveDirectDeliveryMode } from "../src/email/email-queue.js";
 import { testEmailSchema } from "../src/lib/email-validation.js";
 import { loadEnv } from "@crm/config";
 import {
@@ -1551,5 +1552,138 @@ test("the relay provider fails safely on rejection, network errors and timeouts"
   assert.equal(
     (await slow.send({ to: "customer@example.com", subject: "S", text: "T" })).ok,
     false,
+  );
+});
+
+test("worker readiness tracks ready, paused, stopped and reconnected states", () => {
+  const worker = {
+    running: true,
+    paused: false,
+    isRunning() {
+      return this.running;
+    },
+    isPaused() {
+      return this.paused;
+    },
+  };
+  const tracker = createWorkerReadinessTracker(worker);
+
+  // Not ready until the worker's own ready event.
+  assert.equal(tracker.isReady(), false);
+
+  tracker.markReady();
+  assert.equal(tracker.isReady(), true);
+
+  worker.paused = true;
+  assert.equal(tracker.isReady(), false);
+  worker.paused = false;
+
+  worker.running = false;
+  assert.equal(tracker.isReady(), false);
+  worker.running = true;
+
+  // A connection/worker error revokes readiness until the next ready event.
+  tracker.markUnavailable();
+  assert.equal(tracker.isReady(), false);
+  tracker.markReady();
+  assert.equal(tracker.isReady(), true);
+
+  // Shutdown is terminal: a late ready event cannot restore readiness.
+  tracker.markStopped();
+  assert.equal(tracker.isReady(), false);
+  tracker.markReady();
+  assert.equal(tracker.isReady(), false);
+});
+
+test("worker readiness recovers after reconnect but not after shutdown", () => {
+  const worker = { isRunning: () => true, isPaused: () => false };
+  const tracker = createWorkerReadinessTracker(worker);
+  const workerEvents = new EventEmitter();
+  const connectionEvents = new EventEmitter();
+  bindWorkerReadiness(tracker, workerEvents, connectionEvents);
+
+  assert.equal(tracker.isReady(), false);
+
+  workerEvents.emit("ready");
+  assert.equal(tracker.isReady(), true);
+
+  workerEvents.emit("error", new Error("redis down"));
+  assert.equal(tracker.isReady(), false);
+
+  // ioredis emits ready again after reconnecting.
+  connectionEvents.emit("ready");
+  assert.equal(tracker.isReady(), true);
+
+  workerEvents.emit("closed");
+  assert.equal(tracker.isReady(), false);
+
+  // A late reconnect must not resurrect a closed worker.
+  connectionEvents.emit("ready");
+  assert.equal(tracker.isReady(), false);
+});
+
+test("worker readiness follows the blocking connection, not the main connection", () => {
+  const worker = { isRunning: () => true, isPaused: () => false };
+  const tracker = createWorkerReadinessTracker(worker);
+  const workerEvents = new EventEmitter();
+  const workerConnection = new EventEmitter();
+  const mainConnection = new EventEmitter();
+
+  bindWorkerReadiness(tracker, workerEvents, workerConnection);
+  // The main Queue connection is deliberately not bound.
+  assert.equal(mainConnection.listenerCount("ready"), 0);
+
+  workerEvents.emit("ready");
+  assert.equal(tracker.isReady(), true);
+
+  workerEvents.emit("error", new Error("blocking connection lost"));
+  assert.equal(tracker.isReady(), false);
+
+  // The main connection recovers while the Worker blocking connection is down.
+  mainConnection.emit("ready");
+  assert.equal(tracker.isReady(), false);
+
+  // Only the Worker's blocking connection restores readiness.
+  workerConnection.emit("ready");
+  assert.equal(tracker.isReady(), true);
+
+  // Shutdown stays terminal.
+  workerEvents.emit("closed");
+  assert.equal(tracker.isReady(), false);
+  workerConnection.emit("ready");
+  assert.equal(tracker.isReady(), false);
+});
+
+test("pingWithTimeout never hangs on a dead connection", async () => {
+  assert.equal(await pingWithTimeout({ ping: async () => "PONG" }), true);
+  assert.equal(await pingWithTimeout({ ping: async () => "NO" }), false);
+  assert.equal(
+    await pingWithTimeout({ ping: () => Promise.reject(new Error("down")) }),
+    false,
+  );
+  assert.equal(
+    await pingWithTimeout({ ping: () => new Promise<string>(() => {}) }, 10),
+    false,
+  );
+});
+
+test("emailQueueReady requires Redis ping and worker readiness", async () => {
+  const base = {
+    enqueue: async () => undefined,
+    close: async () => undefined,
+  };
+
+  assert.equal(await emailQueueReady(null), false);
+  assert.equal(
+    await emailQueueReady({ ...base, ping: async () => false, isWorkerReady: () => true }),
+    false,
+  );
+  assert.equal(
+    await emailQueueReady({ ...base, ping: async () => true, isWorkerReady: () => false }),
+    false,
+  );
+  assert.equal(
+    await emailQueueReady({ ...base, ping: async () => true, isWorkerReady: () => true }),
+    true,
   );
 });
