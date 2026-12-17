@@ -1,16 +1,26 @@
-﻿import type { Metadata } from "next";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { CheckCircle2, CircleDot, Clock, MessageSquare, Ticket } from "lucide-react";
+import {
+  CheckCircle2,
+  ChevronRight,
+  CircleDot,
+  Clock,
+  MessageSquare,
+  Ticket,
+  Zap,
+} from "lucide-react";
 import type { TicketStatus } from "@crm/contracts";
-import { AnimatedNumber } from "@/components/animated-number";
 import { PriorityBadge, StatusBadge } from "@/components/badges";
 import { PriorityBars, StatusDonut, type ChartDatum } from "@/components/dashboard-charts";
 import { DashboardHero } from "@/components/dashboard-hero";
 import { EmptyState } from "@/components/empty-state";
+import { PanelHeader } from "@/components/panel-header";
 import { ServiceUnavailable } from "@/components/service-unavailable";
+import { StatCard } from "@/components/stat-card";
 import { TenantRequired } from "@/components/tenant-required";
 import { isApiUnavailable, requireUser } from "@/lib/auth";
+import { PRIORITY_COLORS, STATUS_COLORS } from "@/lib/chart-colors";
 import { formatDate } from "@/lib/format";
 import { TICKET_PRIORITY_OPTIONS, TICKET_STATUS_OPTIONS } from "@/lib/ticket-options";
 import { listTickets } from "@/lib/tickets";
@@ -18,9 +28,6 @@ import { listTickets } from "@/lib/tickets";
 export const metadata: Metadata = {
   title: "Dashboard",
 };
-
-const STATUS_COLORS = ["#b7d894", "#36415a", "#e0f8c7", "#7e9a64", "#c9d1c3"];
-const PRIORITY_COLORS = ["#cbd8c0", "#b7d894", "#6c7c97", "#202734"];
 
 
 export default async function DashboardPage() {
@@ -39,7 +46,7 @@ export default async function DashboardPage() {
   try {
     dashboardData = await Promise.all([
       listTickets({ limit: 1 }),
-      listTickets({ limit: 5 }),
+      listTickets({ limit: 3 }),
       Promise.all(
         TICKET_STATUS_OPTIONS.map((option) => listTickets({ limit: 1, status: option.value })),
       ),
@@ -125,92 +132,83 @@ export default async function DashboardPage() {
 
       <div className="stat-grid">
         {kpis.map(({ label, value, hint, icon: Icon }) => (
-          <article className="stat-card" data-reveal key={label}>
-            <div className="stat-top">
-              <span className="stat-label">{label}</span>
-              <span className="stat-icon" aria-hidden="true">
-                <Icon size={18} />
-              </span>
-            </div>
-            <span className="stat-value">
-              <AnimatedNumber value={value} />
-            </span>
-            <span className="stat-hint">{hint}</span>
-          </article>
+          <StatCard key={label} label={label} value={value} hint={hint} icon={Icon} />
         ))}
       </div>
 
       <div className="dashboard-grid dashboard-grid--overview">
         <section className="panel" aria-labelledby="status-chart-title" data-reveal>
-          <div className="panel-header">
-            <h2 className="panel-title" id="status-chart-title">
-              Status distribution
-            </h2>
-            <span className="badge badge--neutral">{total.total} total</span>
+          <PanelHeader
+            id="status-chart-title"
+            title="Status distribution"
+            icon={<Ticket size={15} />}
+            action={<span className="badge badge--neutral">{total.total} total</span>}
+          />
+          <div className="panel-body">
+            {total.total === 0 ? (
+              <EmptyState icon="0" title="No ticket data yet">
+                Status distribution appears once tickets exist.
+              </EmptyState>
+            ) : (
+              <StatusDonut data={statusData} total={total.total} />
+            )}
           </div>
-          {total.total === 0 ? (
-            <EmptyState icon="0" title="No ticket data yet">
-              Status distribution appears once tickets exist.
-            </EmptyState>
-          ) : (
-            <StatusDonut data={statusData} total={total.total} />
-          )}
         </section>
 
         <section className="panel" aria-labelledby="priority-chart-title" data-reveal>
-          <div className="panel-header">
-            <h2 className="panel-title" id="priority-chart-title">
-              Priority mix
-            </h2>
+          <PanelHeader id="priority-chart-title" title="Priority mix" icon={<Zap size={15} />} />
+          <div className="panel-body">
+            {total.total === 0 ? (
+              <EmptyState icon="0" title="No ticket data yet">
+                Priority distribution appears once tickets exist.
+              </EmptyState>
+            ) : (
+              <PriorityBars data={priorityData} />
+            )}
           </div>
-          {total.total === 0 ? (
-            <EmptyState icon="0" title="No ticket data yet">
-              Priority distribution appears once tickets exist.
-            </EmptyState>
-          ) : (
-            <PriorityBars data={priorityData} />
-          )}
         </section>
         <section className="panel" aria-labelledby="recent-title" data-reveal>
-          <div className="panel-header">
-            <h2 className="panel-title" id="recent-title">
-              Recent tickets
-            </h2>
-          </div>
-
-          {recent.items.length === 0 ? (
-            <EmptyState icon="T" title="No tickets yet">
-              {user.role === "CUSTOMER" ? (
-                <>
-                  Create your first ticket from the <Link href="/tickets/new">new ticket</Link>{" "}
-                  page.
-                </>
-              ) : (
-                "New tickets will appear here when customers create them."
-              )}
-            </EmptyState>
-          ) : (
-            <ul className="ticket-list">
-              {recent.items.map((ticket) => (
-                <li className="ticket-row" key={ticket.id} data-reveal-row>
-                  <div className="ticket-main">
-                    <Link className="ticket-subject" href={`/tickets/${ticket.id}`}>
-                      {ticket.subject}
-                    </Link>
-                    <div className="ticket-meta">
-                      <span>{ticket.channel}</span>
-                      <span>Priority {ticket.priority.toLowerCase()}</span>
+          <PanelHeader id="recent-title" title="Recent tickets" icon={<Clock size={15} />} />
+          <div className="panel-body">
+            {recent.items.length === 0 ? (
+              <EmptyState icon="T" title="No tickets yet">
+                {user.role === "CUSTOMER" ? (
+                  <>
+                    Create your first ticket from the <Link href="/tickets/new">new ticket</Link>{" "}
+                    page.
+                  </>
+                ) : (
+                  "New tickets will appear here when customers create them."
+                )}
+              </EmptyState>
+            ) : (
+              <ul className="ticket-list">
+                {/* Hard cap: the dashboard preview never shows more than three tickets. */}
+                {recent.items.slice(0, 3).map((ticket) => (
+                  <li className="ticket-row" key={ticket.id} data-reveal-row>
+                    <div className="ticket-main">
+                      <Link className="ticket-subject" href={`/tickets/${ticket.id}`}>
+                        {ticket.subject}
+                      </Link>
+                      <div className="ticket-meta">
+                        <span className="ticket-id">#{ticket.id.slice(-6)}</span>
+                        <span>{ticket.channel}</span>
+                      </div>
                     </div>
-                  </div>
-                  <div className="ticket-badges">
-                    <PriorityBadge priority={ticket.priority} />
-                    <StatusBadge status={ticket.status} />
-                  </div>
-                  <span className="ticket-date">{formatDate(ticket.createdAt)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+                    <div className="ticket-badges">
+                      <PriorityBadge priority={ticket.priority} />
+                      <StatusBadge status={ticket.status} />
+                    </div>
+                    <span className="ticket-date">{formatDate(ticket.createdAt)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Link className="btn panel-cta" href="/tickets">
+              View all tickets
+              <ChevronRight size={16} aria-hidden="true" />
+            </Link>
+          </div>
         </section>
       </div>
     </div>

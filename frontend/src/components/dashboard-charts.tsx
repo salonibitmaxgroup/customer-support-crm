@@ -1,17 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import {
-  Bar,
-  BarChart,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 
 export interface ChartDatum {
   name: string;
@@ -78,7 +68,8 @@ export function StatusDonut({ data, total }: { data: ChartDatum[]; total: number
               style={{ background: entry.color }}
               aria-hidden="true"
             />
-            {entry.name} <strong>{entry.value}</strong>
+            <span className="chart-legend-label">{entry.name}</span>
+            <strong>{entry.value}</strong>
           </li>
         ))}
       </ul>
@@ -87,37 +78,31 @@ export function StatusDonut({ data, total }: { data: ChartDatum[]; total: number
 }
 
 export function PriorityBars({ data }: { data: ChartDatum[] }) {
-  const mounted = useMounted();
-
-  if (!mounted) {
-    return <div className="chart-placeholder" aria-hidden="true" />;
-  }
+  // Guard against division by zero when every priority has no tickets.
+  const max = Math.max(1, ...data.map((entry) => entry.value));
 
   return (
-    <div className="chart-box" role="img" aria-label={`Priority distribution. ${summarize(data)}`}>
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart
-          data={data}
-          layout="vertical"
-          margin={{ top: 4, right: 12, bottom: 4, left: 4 }}
-        >
-          <XAxis type="number" hide />
-          <YAxis
-            type="category"
-            dataKey="name"
-            width={64}
-            tickLine={false}
-            axisLine={false}
-            tick={{ fill: "#5f6b7a", fontSize: 12 }}
-          />
-          <Tooltip cursor={{ fill: "rgba(183, 216, 148, 0.18)" }} contentStyle={tooltipStyle} />
-          <Bar dataKey="value" radius={[0, 6, 6, 0]} barSize={16}>
-            {data.map((entry) => (
-              <Cell key={entry.name} fill={entry.color} />
-            ))}
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
+    <ul
+      className="priority-list"
+      role="img"
+      aria-label={`Priority distribution. ${summarize(data)}`}
+    >
+      {data.map((entry, index) => (
+        <li className="priority-row" key={entry.name}>
+          <span className="priority-name">{entry.name}</span>
+          <span className="priority-track">
+            <span
+              className="priority-fill"
+              style={{
+                width: `${Math.round((entry.value / max) * 100)}%`,
+                background: entry.color,
+                animationDelay: `${index * 70}ms`,
+              }}
+            />
+          </span>
+          <span className="priority-value">{entry.value}</span>
+        </li>
+      ))}
+    </ul>
   );
 }

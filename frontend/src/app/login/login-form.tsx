@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Loader2 } from "lucide-react";
+import { ArrowRight, Building2, Eye, EyeOff, Loader2, Lock, Mail } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 interface LoginResponse {
@@ -69,7 +69,7 @@ export function LoginForm() {
   }
 
   return (
-    <form className="form" onSubmit={handleSubmit} noValidate>
+    <form className="form auth-form" onSubmit={handleSubmit} noValidate>
       {error ? (
         <p className="form-error" role="alert">
           {error}
@@ -78,19 +78,23 @@ export function LoginForm() {
 
       <div className="field">
         <label className="label" htmlFor="email">
-          Email
+          Email Address
         </label>
-        <input
-          id="email"
-          className="input"
-          type="email"
-          name="email"
-          autoComplete="email"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          disabled={pending}
-          required
-        />
+        <div className="input-group">
+          <Mail className="input-icon" size={16} aria-hidden="true" />
+          <input
+            id="email"
+            className="input input--with-icon"
+            type="email"
+            name="email"
+            autoComplete="email"
+            placeholder="Enter your email address"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            disabled={pending}
+            required
+          />
+        </div>
       </div>
 
       <div className="field">
@@ -98,12 +102,14 @@ export function LoginForm() {
           Password
         </label>
         <div className="input-group">
+          <Lock className="input-icon" size={16} aria-hidden="true" />
           <input
             id="password"
-            className="input"
+            className="input input--with-icon input--with-toggle"
             type={showPassword ? "text" : "password"}
             name="password"
             autoComplete="current-password"
+            placeholder="Enter your password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             disabled={pending}
@@ -111,13 +117,13 @@ export function LoginForm() {
           />
           <button
             type="button"
-            className="input-toggle"
+            className="input-toggle input-toggle--icon"
             onClick={() => setShowPassword((value) => !value)}
             aria-pressed={showPassword}
             aria-label={showPassword ? "Hide password" : "Show password"}
             disabled={pending}
           >
-            {showPassword ? "Hide" : "Show"}
+            {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
           </button>
         </div>
       </div>
@@ -126,25 +132,30 @@ export function LoginForm() {
         <label className="label" htmlFor="tenantSlug">
           Company slug <span className="label-hint">(optional)</span>
         </label>
-        <input
-          id="tenantSlug"
-          className="input"
-          type="text"
-          name="tenantSlug"
-          placeholder="acme-support"
-          autoComplete="organization"
-          value={tenantSlug}
-          onChange={(event) => setTenantSlug(event.target.value)}
-          disabled={pending}
-        />
-        <p className="form-hint">
-          Required for company accounts. Super Admins sign in without it.
-        </p>
+        <div className="input-group">
+          <Building2 className="input-icon" size={16} aria-hidden="true" />
+          <input
+            id="tenantSlug"
+            className="input input--with-icon"
+            type="text"
+            name="tenantSlug"
+            placeholder="acme-support"
+            autoComplete="organization"
+            value={tenantSlug}
+            onChange={(event) => setTenantSlug(event.target.value)}
+            disabled={pending}
+          />
+        </div>
+        <p className="form-hint">Required for company accounts. Super Admins sign in without it.</p>
       </div>
 
-      <button className="btn btn--primary" type="submit" disabled={pending}>
-        {pending ? <Loader2 className="spin" size={16} aria-hidden="true" /> : null}
-        {pending ? "Signing in..." : "Sign in"}
+      <button className="btn auth-submit" type="submit" disabled={pending}>
+        {pending ? (
+          <Loader2 className="spin" size={16} aria-hidden="true" />
+        ) : (
+          <ArrowRight size={16} aria-hidden="true" />
+        )}
+        {pending ? "Signing in..." : "Sign In"}
       </button>
     </form>
   );

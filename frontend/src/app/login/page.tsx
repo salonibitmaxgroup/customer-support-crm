@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { Inbox, ShieldCheck, Users } from "lucide-react";
+import { BarChart3, Inbox, Users } from "lucide-react";
 import { AnimatedPage } from "@/components/motion/animated-page";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { ApiError } from "@/lib/api";
@@ -19,6 +19,8 @@ function toLoginNotice(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   return "The API server could not be reached. Please try again in a moment.";
 }
+
+const previewBars = [42, 68, 54, 82, 60, 90, 72];
 
 export default async function LoginPage() {
   let user: SessionUser | null = null;
@@ -42,36 +44,93 @@ export default async function LoginPage() {
               <span className="brand-mark" aria-hidden="true">
                 C
               </span>
-              <span>
-                <span className="brand-name">Support CRM</span>
+              <span className="brand-copy">
+                <span className="brand-name">
+                  Support<span className="brand-accent">CRM</span>
+                </span>
                 <span className="brand-sub">Customer care</span>
               </span>
             </div>
 
             <div className="auth-hero">
-              <h2 className="auth-hero-title">Support that feels calm.</h2>
+              <h2 className="auth-hero-title">
+                Smarter Support.
+                <span>Happier Customers.</span>
+              </h2>
               <p className="auth-hero-text">
-                One workspace for your ticket queue, customer directory and support
-                team.
+                Manage tickets, communicate seamlessly, and deliver exceptional support
+                &mdash; all in one place.
               </p>
             </div>
 
             <ul className="auth-features">
               <li>
-                <Inbox size={16} aria-hidden="true" /> Shared support queue
+                <span className="auth-feature-icon" aria-hidden="true">
+                  <Inbox size={16} />
+                </span>
+                Track &amp; Resolve Tickets Faster
               </li>
               <li>
-                <Users size={16} aria-hidden="true" /> Customer directory
+                <span className="auth-feature-icon" aria-hidden="true">
+                  <Users size={16} />
+                </span>
+                Collaborate with Your Team
               </li>
               <li>
-                <ShieldCheck size={16} aria-hidden="true" /> Role-based access
+                <span className="auth-feature-icon" aria-hidden="true">
+                  <BarChart3 size={16} />
+                </span>
+                Gain Insights with Real-time Analytics
               </li>
             </ul>
+
+            <div className="auth-preview" aria-hidden="true">
+              <div className="auth-preview-sidebar">
+                <span className="auth-preview-logo">C</span>
+                <span className="auth-preview-nav auth-preview-nav--active" />
+                <span className="auth-preview-nav" />
+                <span className="auth-preview-nav" />
+                <span className="auth-preview-nav" />
+              </div>
+              <div className="auth-preview-main">
+                <div className="auth-preview-head">
+                  <span className="auth-preview-title">Support overview</span>
+                  <span className="auth-preview-live">
+                    <span className="auth-preview-live-dot" />
+                    Live
+                  </span>
+                </div>
+                <div className="auth-preview-stats">
+                  <span className="auth-preview-stat">
+                    <strong>128</strong>
+                    Open
+                  </span>
+                  <span className="auth-preview-stat">
+                    <strong>32</strong>
+                    Pending
+                  </span>
+                  <span className="auth-preview-stat">
+                    <strong>96</strong>
+                    Resolved
+                  </span>
+                </div>
+                <div className="auth-preview-chart">
+                  {previewBars.map((height, index) => (
+                    <span key={index} style={{ height: `${height}%` }} />
+                  ))}
+                </div>
+              </div>
+            </div>
           </section>
 
           <section className="auth-card" data-reveal>
-            <h1 className="auth-title">Sign in</h1>
-            <p className="auth-subtitle">Use your CRM account to continue.</p>
+            <div className="auth-card-head">
+              <span className="auth-logo" aria-hidden="true">
+                C
+              </span>
+              <h1 className="auth-title">Welcome Back</h1>
+              <p className="auth-subtitle">Sign in to your SupportCRM account</p>
+            </div>
 
             {notice ? (
               <>

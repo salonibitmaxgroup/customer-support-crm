@@ -4,11 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "node init && tsx watch src/server.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:integration": "tsx --test test/livechat.integration.test.ts",
-    "build": "tsc -p tsconfig.json",
-    "start": "node dist/server.js",
+    "build": "node init && tsc -p tsconfig.json",
+    "start": "node init && node dist/server.js",
     "bootstrap:super-admin": "tsx src/scripts/bootstrap-super-admin.ts",
     "test": "tsx --test test/app.test.ts test/rate-limit.test.ts test/auth-context.test.ts test/validation.test.ts test/serialization.test.ts test/login-filter.test.ts test/tickets.test.ts test/auth-login.test.ts test/customers.test.ts test/agents.test.ts test/comments.test.ts test/activities.test.ts test/platform.test.ts test/admin.test.ts test/realtime.test.ts test/livechat.test.ts test/email.test.ts test/email-inbound.test.ts"
   },
@@ -34,4 +34,3 @@
     "socket.io-client": "^4.8.4"
   }
 }
-

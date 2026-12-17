@@ -51,7 +51,7 @@ export default async function AdminDashboardPage() {
   const user = await requireUser();
   const [overview, recent] = await Promise.all([
     getAdminOverview(),
-    listAdminTickets({ page: 1, limit: 5, sortBy: "createdAt", sortDir: "desc" }),
+    listAdminTickets({ page: 1, limit: 3, sortBy: "createdAt", sortDir: "desc" }),
   ]);
 
   const statusData = toChartData(overview.statusDistribution, STATUS_COLORS);

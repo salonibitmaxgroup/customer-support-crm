@@ -8,8 +8,6 @@ node_modules/
 # Environment files (secrets)
 # Keep .env.example tracked as documentation
 # =========================================================
-.env
-.env.*
 frontend/.env
 frontend/.env.*
 backend/.env
@@ -67,7 +65,6 @@ $RECYCLE.BIN/
 # =========================================================
 # IDE / editor generated files
 # =========================================================
-.vscode/*
 !.vscode/extensions.json
 .idea/
 *.swp
@@ -80,3 +77,4 @@ $RECYCLE.BIN/
 # Tooling artifacts
 # =========================================================
 .playwright-mcp/
+config.bat
